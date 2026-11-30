@@ -99,6 +99,16 @@ export interface CajaFilterState {
   fechaHasta: string
 }
 
+interface CajaFormState {
+  tipo: "ingreso" | "egreso"
+  categoria: string
+  cantidad: string
+  valor_unitario: string
+  fecha: string
+  metodo_pago: string
+  descripcion: string
+}
+
 function roundMoney(value: number): number {
   if (!Number.isFinite(value) || value < 0) return 0
   return Math.round(value * 100) / 100
@@ -139,13 +149,28 @@ function getCategoriasByTipo(tipo: "ingreso" | "egreso") {
     : CATEGORIA_INGRESO_OPTIONS
 }
 
-function createEmptyCaja(): CajaPayload {
+function parseCantidadInput(raw: string): number {
+  const cleaned = raw.trim()
+  if (!cleaned) return 0
+  const n = Number(cleaned)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.trunc(n)
+}
+
+function parseValorUnitarioInput(raw: string): number {
+  const cleaned = raw.trim().replace(",", ".")
+  if (!cleaned) return 0
+  const n = Number(cleaned)
+  if (!Number.isFinite(n) || n < 0) return 0
+  return roundMoney(n)
+}
+
+function createEmptyCajaForm(): CajaFormState {
   return {
     tipo: "ingreso",
     categoria: CATEGORIA_INGRESO_OPTIONS[0].value,
-    cantidad: 1,
-    valor_unitario: 0,
-    monto: 0,
+    cantidad: "",
+    valor_unitario: "",
     fecha: toDateTimeLocalInput(),
     metodo_pago: "Efectivo",
     descripcion: "",
@@ -182,9 +207,10 @@ export function CajaDrawer({
   const isMobile = useIsMobile()
   const isReadOnly = mode === "view"
 
-  const [formValues, setFormValues] = React.useState<CajaPayload>(() =>
-    createEmptyCaja()
+  const [formValues, setFormValues] = React.useState<CajaFormState>(() =>
+    createEmptyCajaForm()
   )
+  const [formError, setFormError] = React.useState<string | null>(null)
   const [draftFilters, setDraftFilters] =
     React.useState<CajaFilterState>(filters)
 
@@ -220,6 +246,7 @@ export function CajaDrawer({
 
   React.useEffect(() => {
     if (!open) return
+    setFormError(null)
 
     if ((mode === "edit" || mode === "view") && item) {
       const tipoValido: "ingreso" | "egreso" =
@@ -250,19 +277,26 @@ export function CajaDrawer({
       setFormValues({
         tipo: tipoValido,
         categoria: categoriaValida,
-        cantidad: cantidadNum,
-        valor_unitario: valorUnitarioNum,
-        monto: roundMoney(cantidadNum * valorUnitarioNum) || safeMonto,
+        cantidad: String(cantidadNum),
+        valor_unitario: valorUnitarioNum > 0 ? String(valorUnitarioNum) : "",
         fecha: toDateTimeLocalInput(item.fecha),
         metodo_pago: item.metodo_pago || "Efectivo",
         descripcion: item.descripcion ?? "",
       })
     } else if (mode === "create") {
-      setFormValues(createEmptyCaja())
-    } else if (mode === "filter") {
+      setFormValues(createEmptyCajaForm())
+    }
+  }, [open, mode, item])
+
+  React.useEffect(() => {
+    if (open && mode === "filter") {
       setDraftFilters(filters)
     }
-  }, [open, mode, item, filters])
+  }, [open, mode, filters])
+
+  const cantidadPreview = parseCantidadInput(formValues.cantidad)
+  const valorUnitarioPreview = parseValorUnitarioInput(formValues.valor_unitario)
+  const montoPreview = roundMoney(cantidadPreview * valorUnitarioPreview)
 
   function handleTipoChange(value: string | null) {
     const nextTipo: "ingreso" | "egreso" =
@@ -281,38 +315,23 @@ export function CajaDrawer({
     })
   }
 
-  function handleCantidadChange(rawValue: string) {
-    const cantidadNum =
-      rawValue === "" ? 1 : Math.max(1, Math.trunc(Number(rawValue) || 1))
-
-    setFormValues((prev) => ({
-      ...prev,
-      cantidad: cantidadNum,
-      monto: roundMoney(cantidadNum * prev.valor_unitario),
-    }))
-  }
-
-  function handleValorUnitarioChange(rawValue: string) {
-    const valorUnitarioNum =
-      rawValue === "" ? 0 : Math.max(0, Number(rawValue) || 0)
-
-    setFormValues((prev) => ({
-      ...prev,
-      valor_unitario: valorUnitarioNum,
-      monto: roundMoney(prev.cantidad * valorUnitarioNum),
-    }))
-  }
-
   async function handleSaveSubmit(e: React.FormEvent) {
     e.preventDefault()
+    setFormError(null)
 
-    const cantidadNum = Number.isFinite(Number(formValues.cantidad))
-      ? Math.max(1, Math.trunc(Number(formValues.cantidad)))
-      : 1
-    const valorUnitarioNum = Number.isFinite(Number(formValues.valor_unitario))
-      ? Math.max(0, Number(formValues.valor_unitario))
-      : 0
+    const cantidadNum = parseCantidadInput(formValues.cantidad)
+    const valorUnitarioNum = parseValorUnitarioInput(formValues.valor_unitario)
     const montoCalculado = roundMoney(cantidadNum * valorUnitarioNum)
+
+    if (cantidadNum < 1) {
+      setFormError("La cantidad debe ser un número entero mayor o igual a 1.")
+      return
+    }
+
+    if (valorUnitarioNum <= 0) {
+      setFormError("El valor unitario debe ser mayor a 0.")
+      return
+    }
 
     const cleanPayload: CajaPayload = {
       tipo: formValues.tipo,
@@ -417,11 +436,11 @@ export function CajaDrawer({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-caja-tipo">Tipo</Label>
                       <Select
-                        value={draftFilters.tipo}
+                        value={draftFilters.tipo ?? "ALL"}
                         onValueChange={(value) =>
                           setDraftFilters((prev) => ({
                             ...prev,
@@ -452,7 +471,7 @@ export function CajaDrawer({
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-caja-metodo">Método de pago</Label>
                       <Select
-                        value={draftFilters.metodo_pago}
+                        value={draftFilters.metodo_pago ?? "ALL"}
                         onValueChange={(value) =>
                           setDraftFilters((prev) => ({
                             ...prev,
@@ -484,7 +503,7 @@ export function CajaDrawer({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-caja-desde">Desde</Label>
                       <Input
@@ -522,7 +541,13 @@ export function CajaDrawer({
                   onSubmit={handleSaveSubmit}
                   className="flex flex-col gap-4"
                 >
-                  <div className="grid grid-cols-2 gap-4">
+                  {formError && (
+                    <div className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      {formError}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="caja-tipo">Tipo *</Label>
                       <Select
@@ -575,17 +600,25 @@ export function CajaDrawer({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="caja-cantidad">Cantidad *</Label>
                       <Input
                         id="caja-cantidad"
                         type="number"
+                        inputMode="numeric"
                         min="1"
                         step="1"
+                        placeholder="Ej. 1"
                         disabled={isReadOnly || isSubmitting}
                         value={formValues.cantidad}
-                        onChange={(e) => handleCantidadChange(e.target.value)}
+                        onChange={(e) => {
+                          setFormError(null)
+                          setFormValues((prev) => ({
+                            ...prev,
+                            cantidad: e.target.value,
+                          }))
+                        }}
                         required
                       />
                     </div>
@@ -597,14 +630,19 @@ export function CajaDrawer({
                       <Input
                         id="caja-valor-unitario"
                         type="number"
+                        inputMode="decimal"
                         min="0.01"
                         step="0.01"
+                        placeholder="Ej. 2500"
                         disabled={isReadOnly || isSubmitting}
-                        placeholder="0.00"
                         value={formValues.valor_unitario}
-                        onChange={(e) =>
-                          handleValorUnitarioChange(e.target.value)
-                        }
+                        onChange={(e) => {
+                          setFormError(null)
+                          setFormValues((prev) => ({
+                            ...prev,
+                            valor_unitario: e.target.value,
+                          }))
+                        }}
                         required
                       />
                     </div>
@@ -613,16 +651,16 @@ export function CajaDrawer({
                   <div className="rounded-lg border bg-muted/40 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-muted-foreground">
-                        Total ({formValues.cantidad} ×{" "}
-                        {formatCOP(formValues.valor_unitario)})
+                        Total ({cantidadPreview} ×{" "}
+                        {formatCOP(valorUnitarioPreview)})
                       </span>
                       <span className="text-base font-semibold tabular-nums">
-                        {formatCOP(formValues.monto)}
+                        {formatCOP(montoPreview)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="caja-fecha">Fecha y hora *</Label>
                       <Input

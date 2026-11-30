@@ -29,38 +29,47 @@ interface PesajeRow {
   peso_kgs: number | string
   condicion_corporal: number | string | null
   ganancia_diaria_kg: number | string | null
+  bovinos?: {
+    arete?: string | null
+    nombre?: string | null
+  } | null
 }
 
-interface PuntoPesajeMensual {
-  claveMes: string
-  mesCorto: string
-  mesTitulo: string
-  promedioPesoKg: number
-  cantidadPesajes: number
+interface PuntoPesajeIndividual {
+  id: string
+  fechaISO: string
+  etiquetaEje: string
+  fechaTitulo: string
+  pesoKg: number
+  animalLabel: string
 }
 
 const chartConfig = {
-  promedioPesoKg: {
-    label: "Peso prom. (kg)",
+  pesoKg: {
+    label: "Peso (kg)",
     color: "var(--chart-1)",
   },
 } satisfies ChartConfig
 
-function formatoMesCorto(claveMes: string): string {
-  const [anio, mes] = claveMes.split("-").map(Number)
-  const fecha = new Date(Date.UTC(anio, mes - 1, 1))
-  const texto = fecha.toLocaleDateString("es-CO", {
-    timeZone: "UTC",
-    month: "short",
-  })
-  return texto.charAt(0).toUpperCase() + texto.slice(1).replace(".", "")
+function formatoFechaEje(fechaISO: string): string {
+  const [anio, mes, dia] = fechaISO.slice(0, 10).split("-").map(Number)
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia || 1))
+  const mesTexto = fecha
+    .toLocaleDateString("es-CO", {
+      timeZone: "UTC",
+      month: "short",
+    })
+    .replace(".", "")
+  const mesCap = mesTexto.charAt(0).toUpperCase() + mesTexto.slice(1)
+  return `${String(dia).padStart(2, "0")} ${mesCap}`
 }
 
-function formatoMesTitulo(claveMes: string): string {
-  const [anio, mes] = claveMes.split("-").map(Number)
-  const fecha = new Date(Date.UTC(anio, mes - 1, 1))
+function formatoFechaCompleta(fechaISO: string): string {
+  const [anio, mes, dia] = fechaISO.slice(0, 10).split("-").map(Number)
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia || 1))
   const texto = fecha.toLocaleDateString("es-CO", {
     timeZone: "UTC",
+    day: "2-digit",
     month: "long",
     year: "numeric",
   })
@@ -78,7 +87,9 @@ async function obtenerTodosLosPesajes(
   while (true) {
     let query = supabase
       .from("pesajes")
-      .select("id, bovino_id, fecha, peso_kgs, condicion_corporal, ganancia_diaria_kg")
+      .select(
+        "id, bovino_id, fecha, peso_kgs, condicion_corporal, ganancia_diaria_kg, bovinos(arete, nombre)"
+      )
       .order("fecha", { ascending: true })
 
     if (bovinoId && bovinoId !== "ALL") {
@@ -91,7 +102,7 @@ async function obtenerTodosLosPesajes(
       return { rows: todasLasFilas, errorMsg: error.message }
     }
 
-    const lote = (data ?? []) as PesajeRow[]
+    const lote = (data ?? []) as unknown as PesajeRow[]
     todasLasFilas.push(...lote)
 
     if (lote.length < pageSize) {
@@ -109,7 +120,7 @@ export function ChartBarLabel({
   bovinoId?: string
 }) {
   const supabase = React.useMemo(() => createClient(), [])
-  const [datosMensuales, setDatosMensuales] = React.useState<PuntoPesajeMensual[]>([])
+  const [datosPesajes, setDatosPesajes] = React.useState<PuntoPesajeIndividual[]>([])
   const [cargando, setCargando] = React.useState(true)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
 
@@ -127,40 +138,41 @@ export function ChartBarLabel({
 
       if (err) {
         setErrorMsg(err)
-        setDatosMensuales([])
+        setDatosPesajes([])
         setCargando(false)
         return
       }
 
-      const agrupado = new Map<string, { sumaPeso: number; conteo: number }>()
+      const serie: PuntoPesajeIndividual[] = []
 
       for (const fila of rows) {
         const peso = Number(fila.peso_kgs)
         const fechaStr = fila.fecha?.slice(0, 10)
-        if (!Number.isFinite(peso) || peso <= 0 || !fechaStr || fechaStr.length < 7) {
+        if (!Number.isFinite(peso) || peso <= 0 || !fechaStr || fechaStr.length < 10) {
           continue
         }
 
-        const claveMes = fechaStr.slice(0, 7)
-        const actual = agrupado.get(claveMes) ?? { sumaPeso: 0, conteo: 0 }
-        actual.sumaPeso += peso
-        actual.conteo += 1
-        agrupado.set(claveMes, actual)
+        const arete = fila.bovinos?.arete?.trim()
+        const nombre = fila.bovinos?.nombre?.trim()
+        const animalLabel = arete
+          ? nombre
+            ? `${arete} (${nombre})`
+            : arete
+          : fila.bovino_id
+            ? fila.bovino_id.slice(0, 8)
+            : "Animal"
+
+        serie.push({
+          id: fila.id,
+          fechaISO: fechaStr,
+          etiquetaEje: formatoFechaEje(fechaStr),
+          fechaTitulo: formatoFechaCompleta(fechaStr),
+          pesoKg: Number(peso.toFixed(1)),
+          animalLabel,
+        })
       }
 
-      const mesesOrdenados = Array.from(agrupado.keys()).sort().slice(-6)
-      const serie: PuntoPesajeMensual[] = mesesOrdenados.map((claveMes) => {
-        const val = agrupado.get(claveMes)!
-        return {
-          claveMes,
-          mesCorto: formatoMesCorto(claveMes),
-          mesTitulo: formatoMesTitulo(claveMes),
-          promedioPesoKg: Number((val.sumaPeso / val.conteo).toFixed(1)),
-          cantidadPesajes: val.conteo,
-        }
-      })
-
-      setDatosMensuales(serie)
+      setDatosPesajes(serie)
       setErrorMsg(null)
       setCargando(false)
     }
@@ -171,25 +183,34 @@ export function ChartBarLabel({
     }
   }, [supabase, bovinoId])
 
-  const variacionMensualPct = React.useMemo(() => {
-    if (datosMensuales.length < 2) return null
-    const anterior = datosMensuales[datosMensuales.length - 2].promedioPesoKg
-    const actual = datosMensuales[datosMensuales.length - 1].promedioPesoKg
+  const variacionUltimoPct = React.useMemo(() => {
+    if (datosPesajes.length < 2) return null
+    const anterior = datosPesajes[datosPesajes.length - 2].pesoKg
+    const actual = datosPesajes[datosPesajes.length - 1].pesoKg
     if (anterior <= 0) return null
     return Number((((actual - anterior) / anterior) * 100).toFixed(1))
-  }, [datosMensuales])
+  }, [datosPesajes])
+
+  const esTodoElHato = !bovinoId || bovinoId === "ALL"
+  const mostrarEtiquetasEncima = datosPesajes.length <= 25
+  const intervaloEjeX =
+    datosPesajes.length > 40 ? Math.ceil(datosPesajes.length / 10) : 0
 
   const rangoTexto =
-    datosMensuales.length > 0
-      ? `${datosMensuales[0].mesTitulo} – ${datosMensuales[datosMensuales.length - 1].mesTitulo}`
+    datosPesajes.length > 0
+      ? `${datosPesajes[0].fechaTitulo} – ${datosPesajes[datosPesajes.length - 1].fechaTitulo} (${datosPesajes.length} registros)`
       : "Sin registros de pesajes"
 
-  const subePeso = (variacionMensualPct ?? 0) >= 0
+  const subePeso = (variacionUltimoPct ?? 0) >= 0
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Pesajes - Promedio Mensual (kg)</CardTitle>
+        <CardTitle>
+          {esTodoElHato
+            ? "Pesajes - Todos los Registros (kg)"
+            : "Pesajes del Animal (kg)"}
+        </CardTitle>
         <CardDescription>{rangoTexto}</CardDescription>
       </CardHeader>
       <CardContent>
@@ -201,7 +222,7 @@ export function ChartBarLabel({
           <div className="flex h-[240px] items-center justify-center px-4 text-center text-sm text-destructive">
             {errorMsg}
           </div>
-        ) : datosMensuales.length === 0 ? (
+        ) : datosPesajes.length === 0 ? (
           <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
             No hay pesajes registrados en public.pesajes
           </div>
@@ -209,17 +230,18 @@ export function ChartBarLabel({
           <ChartContainer config={chartConfig}>
             <BarChart
               accessibilityLayer
-              data={datosMensuales}
+              data={datosPesajes}
               margin={{
-                top: 24,
+                top: mostrarEtiquetasEncima ? 24 : 8,
               }}
             >
               <CartesianGrid vertical={false} />
               <XAxis
-                dataKey="mesCorto"
+                dataKey="etiquetaEje"
                 tickLine={false}
                 tickMargin={10}
                 axisLine={false}
+                interval={intervaloEjeX}
               />
               <ChartTooltip
                 cursor={false}
@@ -228,26 +250,31 @@ export function ChartBarLabel({
                     hideLabel
                     formatter={(value, _name, item) => {
                       const peso = Number(value ?? 0)
-                      const cant =
-                        (item?.payload as PuntoPesajeMensual | undefined)
-                          ?.cantidadPesajes ?? 0
-                      return `${peso.toLocaleString("es-CO")} kg (${cant} pesajes)`
+                      const punto = item?.payload as
+                        | PuntoPesajeIndividual
+                        | undefined
+                      if (!punto) return `${peso.toLocaleString("es-CO")} kg`
+                      return esTodoElHato
+                        ? `${peso.toLocaleString("es-CO")} kg · ${punto.animalLabel} (${punto.fechaTitulo})`
+                        : `${peso.toLocaleString("es-CO")} kg · ${punto.fechaTitulo}`
                     }}
                   />
                 }
               />
               <Bar
-                dataKey="promedioPesoKg"
-                fill="var(--color-promedioPesoKg)"
-                radius={8}
+                dataKey="pesoKg"
+                fill="var(--color-pesoKg)"
+                radius={datosPesajes.length > 60 ? 2 : 8}
               >
-                <LabelList
-                  position="top"
-                  offset={12}
-                  className="fill-foreground tabular-nums"
-                  fontSize={12}
-                  formatter={(val: unknown) => `${Number(val ?? 0)} kg`}
-                />
+                {mostrarEtiquetasEncima && (
+                  <LabelList
+                    position="top"
+                    offset={12}
+                    className="fill-foreground tabular-nums"
+                    fontSize={12}
+                    formatter={(val: unknown) => `${Number(val ?? 0)} kg`}
+                  />
+                )}
               </Bar>
             </BarChart>
           </ChartContainer>
@@ -255,11 +282,11 @@ export function ChartBarLabel({
       </CardContent>
       <CardFooter className="flex-col items-start gap-2 text-sm">
         <div className="flex gap-2 leading-none font-medium">
-          {variacionMensualPct !== null ? (
+          {variacionUltimoPct !== null ? (
             <>
               {subePeso
-                ? `Promedio mensual +${variacionMensualPct}% frente al mes anterior`
-                : `Promedio mensual ${variacionMensualPct}% frente al mes anterior`}
+                ? `Último pesaje +${variacionUltimoPct}% frente al registro anterior`
+                : `Último pesaje ${variacionUltimoPct}% frente al registro anterior`}
               {subePeso ? (
                 <TrendingUp className="h-4 w-4" />
               ) : (
@@ -268,13 +295,15 @@ export function ChartBarLabel({
             </>
           ) : (
             <>
-              Promedio de peso en kg desde public.pesajes
+              Pesajes individuales registrados en public.pesajes
               <TrendingUp className="h-4 w-4" />
             </>
           )}
         </div>
         <div className="leading-none text-muted-foreground">
-          Mostrando promedio mensual de peso_kgs (últimos 6 meses con datos)
+          {esTodoElHato
+            ? "Mostrando todos los pesajes registrados sin promediar"
+            : "Mostrando todos los pesajes del animal seleccionado sin promediar"}
         </div>
       </CardFooter>
     </Card>

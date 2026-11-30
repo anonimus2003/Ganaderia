@@ -35,6 +35,7 @@ interface MetricSummary {
   produccionHoyLitros: number
   variacionProduccionPct: number | null
   promedioDiasLactancia: number
+  diasLactanciaPorBovino: Record<string, number | null>
   animalesTotales: number
   vacasEnOrdeno: number
   porcentajeVacasOrdeno: number
@@ -44,9 +45,14 @@ const METRICAS_INICIALES: MetricSummary = {
   produccionHoyLitros: 0,
   variacionProduccionPct: null,
   promedioDiasLactancia: 0,
+  diasLactanciaPorBovino: {},
   animalesTotales: 0,
   vacasEnOrdeno: 0,
   porcentajeVacasOrdeno: 0,
+}
+
+export interface SectionCardsProps {
+  bovinoId?: string
 }
 
 function fechaLocalISO(offsetDias = 0): string {
@@ -70,7 +76,7 @@ function diasEntreFechas(fechaInicioStr: string, fechaFinStr: string): number {
   return Math.max(0, Math.floor((fin - inicio) / (1000 * 60 * 60 * 24)))
 }
 
-export function SectionCards() {
+export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
   const supabase = React.useMemo(() => createClient(), [])
   const [metricas, setMetricas] = React.useState<MetricSummary>(METRICAS_INICIALES)
   const [cargando, setCargando] = React.useState(true)
@@ -157,8 +163,9 @@ export function SectionCards() {
       let sumaDiasLactancia = 0
       let conteoLactancia = 0
       const vacasEnLactanciaActiva = new Set<string>()
+      const diasLactanciaPorBovino: Record<string, number | null> = {}
 
-      for (const [bovinoId, rep] of ultimoPartoPorBovino.entries()) {
+      for (const [idBovino, rep] of ultimoPartoPorBovino.entries()) {
         if (!rep.fecha_parto) continue
         const estaSeca =
           rep.fecha_secado !== null &&
@@ -166,11 +173,15 @@ export function SectionCards() {
           rep.fecha_secado.slice(0, 10) <= hoy
 
         if (!estaSeca) {
-          sumaDiasLactancia += diasEntreFechas(rep.fecha_parto, hoy)
+          const dias = diasEntreFechas(rep.fecha_parto, hoy)
+          diasLactanciaPorBovino[idBovino] = dias
+          sumaDiasLactancia += dias
           conteoLactancia += 1
-          if (hembrasActivasIds.has(bovinoId)) {
-            vacasEnLactanciaActiva.add(bovinoId)
+          if (hembrasActivasIds.has(idBovino)) {
+            vacasEnLactanciaActiva.add(idBovino)
           }
+        } else {
+          diasLactanciaPorBovino[idBovino] = null
         }
       }
 
@@ -195,6 +206,7 @@ export function SectionCards() {
         produccionHoyLitros: Number(litrosHoy.toFixed(1)),
         variacionProduccionPct,
         promedioDiasLactancia,
+        diasLactanciaPorBovino,
         animalesTotales,
         vacasEnOrdeno,
         porcentajeVacasOrdeno,
@@ -209,6 +221,18 @@ export function SectionCards() {
   }, [supabase])
 
   const produccionAlAlza = (metricas.variacionProduccionPct ?? 0) >= 0
+  const vacaSeleccionada = bovinoId && bovinoId !== "ALL"
+  const diasLactanciaVaca = vacaSeleccionada
+    ? (metricas.diasLactanciaPorBovino[bovinoId] ?? null)
+    : null
+
+  const valorDiasLactanciaTexto = cargando
+    ? "..."
+    : vacaSeleccionada
+      ? diasLactanciaVaca !== null
+        ? `${diasLactanciaVaca.toLocaleString("es-CO")} d`
+        : "—"
+      : `${metricas.promedioDiasLactancia.toLocaleString("es-CO")} d`
 
   return (
     <div className="grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4 dark:*:data-[slot=card]:bg-card">
@@ -254,24 +278,32 @@ export function SectionCards() {
         <CardHeader>
           <CardDescription>Dias en Lactancia</CardDescription>
           <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-            {cargando
-              ? "..."
-              : `${metricas.promedioDiasLactancia.toLocaleString("es-CO")} d`}
+            {valorDiasLactanciaTexto}
           </CardTitle>
           <CardAction>
             <Badge variant="outline">
               <TrendingUpIcon />
-              Prom.
+              {vacaSeleccionada
+                ? diasLactanciaVaca !== null
+                  ? "Vaca"
+                  : "Sin lact."
+                : "Prom."}
             </Badge>
           </CardAction>
         </CardHeader>
         <CardFooter className="flex-col items-start gap-1.5 text-sm">
           <div className="line-clamp-1 flex gap-2 font-medium">
-            Promedio desde fecha de parto{" "}
+            {vacaSeleccionada
+              ? diasLactanciaVaca !== null
+                ? "Días acumulados hasta hoy"
+                : "Sin lactancia activa registrada"
+              : "Promedio desde fecha de parto"}
             <TrendingUpIcon className="size-4" />
           </div>
           <div className="text-muted-foreground">
-            Tabla reproducciones (sin secado)
+            {vacaSeleccionada
+              ? "Último parto sin secado posterior"
+              : "Tabla reproducciones (sin secado)"}
           </div>
         </CardFooter>
       </Card>

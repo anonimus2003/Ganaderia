@@ -28,6 +28,7 @@ interface OrdenoRow {
   fecha: string
   litros: number | string
   jornada: string | null
+  concentrado_kg: number | string | null
   created_at: string | null
 }
 
@@ -49,6 +50,8 @@ interface LechePorPotreroItem {
   potreroKey: string
   potreroNombre: string
   litrosTotales: number
+  promedioPorOrdeno: number
+  concentradoKg: number
   registrosOrdeno: number
   bovinosUnicos: number
   ultimoDia: string
@@ -66,33 +69,63 @@ function extraerFechaDia(fechaStr: string | null | undefined): string {
   return fechaStr.slice(0, 10)
 }
 
+function parsearTimestampBogota(fechaStr: string): number {
+  const limpio = fechaStr.trim()
+  if (!limpio) return Number.NaN
+  const tieneZona = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(limpio)
+  const iso = limpio.includes("T") ? limpio : limpio.replace(" ", "T")
+  return new Date(tieneZona ? iso : `${iso}-05:00`).getTime()
+}
+
+function momentoEstimadoOrdenoMs(fila: OrdenoRow, fechaDia: string): number {
+  const horaPorJornada =
+    fila.jornada === "Mañana"
+      ? "06:00:00"
+      : fila.jornada === "Tarde"
+        ? "15:00:00"
+        : "12:00:00"
+
+  const estimado = new Date(`${fechaDia}T${horaPorJornada}-05:00`).getTime()
+  if (!Number.isNaN(estimado)) return estimado
+
+  if (fila.created_at) {
+    const creado = parsearTimestampBogota(fila.created_at)
+    if (!Number.isNaN(creado)) return creado
+  }
+  return Number.NaN
+}
+
 function resolverPotreroEnFecha(
-  bovinoId: string,
+  fila: OrdenoRow,
   fechaOrdenoDia: string,
-  timestampOrdeno: string | null,
   ocupacionesPorBovino: Map<string, OcupacionPotreroRow[]>,
   nombresPotreros: Map<string, string>
 ): { key: string; nombre: string } {
-  const lista = ocupacionesPorBovino.get(bovinoId) ?? []
-  const momentoRef = timestampOrdeno
-    ? new Date(timestampOrdeno).getTime()
-    : new Date(`${fechaOrdenoDia}T12:00:00-05:00`).getTime()
+  const lista = ocupacionesPorBovino.get(fila.bovino_id) ?? []
+  const momentoRef = momentoEstimadoOrdenoMs(fila, fechaOrdenoDia)
 
-  // Buscar ocupación donde fecha_entrada <= momentoRef y (fecha_salida es null o fecha_salida >= momentoRef)
-  const coincidenciaExacta = lista.find((oc) => {
-    const entrada = new Date(oc.fecha_entrada).getTime()
-    if (Number.isNaN(entrada) || entrada > momentoRef) return false
-    if (!oc.fecha_salida) return true
-    const salida = new Date(oc.fecha_salida).getTime()
-    return Number.isNaN(salida) || salida >= momentoRef
-  })
+  // Ordenar de más reciente a más antigua por fecha_entrada
+  const ordenadas = [...lista].sort(
+    (a, b) => parsearTimestampBogota(b.fecha_entrada) - parsearTimestampBogota(a.fecha_entrada)
+  )
 
-  // Respaldo comparando solo por día (YYYY-MM-DD) por si fecha_entrada tiene hora posterior el mismo día
+  const coincidenciaExacta = !Number.isNaN(momentoRef)
+    ? ordenadas.find((oc) => {
+        const entrada = parsearTimestampBogota(oc.fecha_entrada)
+        if (Number.isNaN(entrada) || entrada > momentoRef) return false
+        if (!oc.fecha_salida) return true
+        const salida = parsearTimestampBogota(oc.fecha_salida)
+        return Number.isNaN(salida) || salida >= momentoRef
+      })
+    : undefined
+
   const coincidenciaDia =
     coincidenciaExacta ??
-    lista.find((oc) => {
+    ordenadas.find((oc) => {
       const entradaDia = extraerFechaDia(oc.fecha_entrada)
-      const salidaDia = oc.fecha_salida ? extraerFechaDia(oc.fecha_salida) : "9999-12-31"
+      const salidaDia = oc.fecha_salida
+        ? extraerFechaDia(oc.fecha_salida)
+        : "9999-12-31"
       return entradaDia <= fechaOrdenoDia && salidaDia >= fechaOrdenoDia
     })
 
@@ -154,7 +187,7 @@ export function ChartBarLabelCustom() {
         fetchAllRows<OrdenoRow>(
           supabase,
           "ordeño",
-          "id, bovino_id, fecha, litros, jornada, created_at",
+          "id, bovino_id, fecha, litros, jornada, concentrado_kg, created_at",
           "fecha"
         ),
         fetchAllRows<OcupacionPotreroRow>(
@@ -168,7 +201,11 @@ export function ChartBarLabelCustom() {
 
       if (!activo) return
 
-      const err = resOrdeno.errorMsg ?? resOcupacion.errorMsg ?? resPotreros.error?.message ?? null
+      const err =
+        resOrdeno.errorMsg ??
+        resOcupacion.errorMsg ??
+        resPotreros.error?.message ??
+        null
       if (err) {
         setErrorMsg(err)
         setDatosPotreros([])
@@ -198,6 +235,7 @@ export function ChartBarLabelCustom() {
         {
           potreroNombre: string
           litrosTotales: number
+          concentradoKg: number
           registrosOrdeno: number
           bovinos: Set<string>
           ultimoDia: string
@@ -209,10 +247,13 @@ export function ChartBarLabelCustom() {
         const fechaDia = extraerFechaDia(fila.fecha)
         if (!Number.isFinite(litros) || litros <= 0 || !fechaDia) continue
 
+        const concentradoRaw = Number(fila.concentrado_kg)
+        const concentrado =
+          Number.isFinite(concentradoRaw) && concentradoRaw > 0 ? concentradoRaw : 0
+
         const potrero = resolverPotreroEnFecha(
-          fila.bovino_id,
+          fila,
           fechaDia,
-          fila.created_at,
           ocupacionesPorBovino,
           nombresPotreros
         )
@@ -220,12 +261,14 @@ export function ChartBarLabelCustom() {
         const actual = acumulado.get(potrero.key) ?? {
           potreroNombre: potrero.nombre,
           litrosTotales: 0,
+          concentradoKg: 0,
           registrosOrdeno: 0,
           bovinos: new Set<string>(),
           ultimoDia: fechaDia,
         }
 
         actual.litrosTotales += litros
+        actual.concentradoKg += concentrado
         actual.registrosOrdeno += 1
         actual.bovinos.add(fila.bovino_id)
         if (fechaDia > actual.ultimoDia) {
@@ -240,6 +283,11 @@ export function ChartBarLabelCustom() {
           potreroKey,
           potreroNombre: val.potreroNombre,
           litrosTotales: Number(val.litrosTotales.toFixed(1)),
+          promedioPorOrdeno:
+            val.registrosOrdeno > 0
+              ? Number((val.litrosTotales / val.registrosOrdeno).toFixed(1))
+              : 0,
+          concentradoKg: Number(val.concentradoKg.toFixed(1)),
           registrosOrdeno: val.registrosOrdeno,
           bovinosUnicos: val.bovinos.size,
           ultimoDia: val.ultimoDia,
@@ -269,7 +317,7 @@ export function ChartBarLabelCustom() {
       <CardHeader>
         <CardTitle>Producción de Leche por Potrero</CardTitle>
         <CardDescription>
-          Litros producidos según el potrero que ocupaba cada bovino en la fecha de ordeño
+          Litros producidos según el potrero que ocupaba cada bovino en la fecha y jornada de ordeño
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -312,7 +360,7 @@ export function ChartBarLabelCustom() {
                     formatter={(value, _name, item) => {
                       const payload = item?.payload as LechePorPotreroItem | undefined
                       const litros = Number(value ?? 0)
-                      return `${litros.toLocaleString("es-CO")} L · ${payload?.registrosOrdeno ?? 0} ordeños (${payload?.bovinosUnicos ?? 0} bovinos · últ. día: ${payload?.ultimoDia ?? "-"})`
+                      return `${litros.toLocaleString("es-CO")} L · Prom: ${payload?.promedioPorOrdeno ?? 0} L/ordeño · ${payload?.concentradoKg ?? 0} kg conc. · ${payload?.bovinosUnicos ?? 0} bovinos (últ. día: ${payload?.ultimoDia ?? "-"})`
                     }}
                   />
                 }
@@ -338,7 +386,7 @@ export function ChartBarLabelCustom() {
         <div className="flex gap-2 leading-none font-medium">
           {potreroLider ? (
             <>
-              Mayor producción: {potreroLider.potreroNombre} ({potreroLider.litrosTotales.toLocaleString("es-CO")} L)
+              Mayor producción: {potreroLider.potreroNombre} ({potreroLider.litrosTotales.toLocaleString("es-CO")} L · {potreroLider.promedioPorOrdeno} L/ordeño)
               <TrendingUp className="h-4 w-4" />
             </>
           ) : (

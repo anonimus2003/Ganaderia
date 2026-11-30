@@ -3,7 +3,7 @@ import { connection } from "next/server"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/server"
 import { getPermisosModulo } from "@/lib/permisos"
-import { PotrerosMapClient } from "@/modulos/potreros/components/PotrerosMap"
+import { PotrerosMap as PotrerosMapClient } from "@/modulos/potreros/components/PotrerosMap"
 import { PotrerosOcupacionView } from "@/modulos/potreros/components/potreros-ocupacion-drawer"
 import type { HistorialOcupacionPotrero } from "@/modulos/potreros/components/data-table"
 import type {

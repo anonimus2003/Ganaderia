@@ -9,7 +9,6 @@ import {
   Plus,
   Minus,
   X,
-  Trash2,
   Pencil,
   MousePointerClick,
   RefreshCw,
@@ -278,7 +277,7 @@ function ControlesNavegacionMapa({
   );
 }
 
-export function PotrerosMapClient() {
+export function PotrerosMap() {
   const supabase = createClient();
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -777,28 +776,6 @@ export function PotrerosMapClient() {
     }
   };
 
-  const eliminarPotrero = async (id: number) => {
-    if (!esAdmin) {
-      toast.error("Solo un administrador puede eliminar potreros");
-      return;
-    }
-
-    const { error } = await supabase.from("potreros").delete().eq("id", id);
-    if (error) {
-      toast.error(`No se pudo eliminar el potrero: ${error.message}`);
-      return;
-    }
-
-    setPotreros((prev) => prev.filter((p) => p.id !== id));
-    if (potreroSeleccionado?.id === id) {
-      setPotreroSeleccionado(null);
-    }
-    if (potreroEnRedibujo?.id === id) {
-      setPotreroEnRedibujo(null);
-    }
-    toast.success("Potrero eliminado");
-  };
-
   const grosorLineaGuardado = Number((0.24 / Math.sqrt(zoom)).toFixed(3));
   const grosorLineaActual = Number((0.26 / Math.sqrt(zoom)).toFixed(3));
   const radioPunto = Number((0.42 / Math.sqrt(zoom)).toFixed(3));
@@ -1053,74 +1030,62 @@ export function PotrerosMapClient() {
                 {potreroSeleccionado.cantidadBovinos > 0
                   ? `${potreroSeleccionado.cantidadBovinos} ${
                       potreroSeleccionado.cantidadBovinos === 1
-                        ? "bovino"
-                        : "bovinos"
+                        ? "animal"
+                        : "animales"
                     }`
-                  : "0 bovinos"}
+                  : "0 animales"}
               </span>
             </div>
             <div className="flex justify-between rounded-md bg-muted/60 px-2.5 py-1.5">
               <span className="text-muted-foreground">
-                {potreroSeleccionado.cantidadBovinos > 0
-                  ? "Días en ocupación:"
-                  : "Días libre / descanso:"}
+                {esPotreroOcupado(potreroSeleccionado)
+                  ? "Días de ocupación:"
+                  : "Días de descanso:"}
               </span>
               <span className="font-semibold text-foreground">
-                {potreroSeleccionado.cantidadBovinos > 0
+                {esPotreroOcupado(potreroSeleccionado)
                   ? potreroSeleccionado.diasOcupacion !== null
                     ? `${potreroSeleccionado.diasOcupacion} ${
-                        potreroSeleccionado.diasOcupacion === 1
-                          ? "día"
-                          : "días"
+                        potreroSeleccionado.diasOcupacion === 1 ? "día" : "días"
                       }`
-                    : "Sin fecha"
+                    : "Sin registro"
                   : potreroSeleccionado.diasDescanso !== null
                   ? `${potreroSeleccionado.diasDescanso} ${
                       potreroSeleccionado.diasDescanso === 1 ? "día" : "días"
                     }`
-                  : "Sin salida previa"}
+                  : "Sin registro"}
               </span>
             </div>
             <div className="flex justify-between rounded-md bg-muted/60 px-2.5 py-1.5">
               <span className="text-muted-foreground">Estado:</span>
-              <span className="font-semibold text-foreground">
+              <span className="font-medium text-foreground">
                 {potreroSeleccionado.estado}
               </span>
             </div>
             <div className="flex justify-between rounded-md bg-muted/60 px-2.5 py-1.5">
-              <span className="text-muted-foreground">Área (m²):</span>
-              <span className="font-semibold text-foreground">
-                {potreroSeleccionado.area_m2} m²
-              </span>
-            </div>
-            <div className="flex justify-between rounded-md bg-muted/60 px-2.5 py-1.5">
-              <span className="text-muted-foreground">Pastura:</span>
+              <span className="text-muted-foreground">Tipo de pastura:</span>
               <span className="font-medium text-foreground">
                 {potreroSeleccionado.pastura}
               </span>
             </div>
+            <div className="flex justify-between rounded-md bg-muted/60 px-2.5 py-1.5">
+              <span className="text-muted-foreground">Área registrada:</span>
+              <span className="font-medium text-foreground">
+                {potreroSeleccionado.area_m2.toLocaleString("es-CO")} m²
+              </span>
+            </div>
 
             {esAdmin && (
-              <div className="flex flex-col gap-1.5 pt-1">
+              <div className="flex items-center gap-1.5 pt-1">
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
-                  className="w-full gap-1.5"
+                  size="sm"
+                  className="h-7 flex-1 gap-1 text-xs"
                   onClick={() => iniciarRedibujoPotrero(potreroSeleccionado)}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
-                  Redibujar coordenadas
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive"
-                  className="w-full gap-1.5"
-                  onClick={() => void eliminarPotrero(potreroSeleccionado.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Eliminar potrero
+                  Redibujar
                 </Button>
               </div>
             )}
@@ -1134,73 +1099,54 @@ export function PotrerosMapClient() {
           onMouseDown={(e) => e.stopPropagation()}
           className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2"
         >
-          <Button
-            type="button"
-            size="icon"
-            variant={
-              modoDibujo || panelTrazoAbierto ? "default" : "secondary"
-            }
-            aria-label="Herramienta para trazar potrero"
-            title="Trazar potrero"
-            className="h-10 w-10 rounded-full shadow-md"
-            onClick={() => {
-              setPotreroSeleccionado(null);
-              const siguienteAbierto = !panelTrazoAbierto;
-              setPanelTrazoAbierto(siguienteAbierto);
-              setModoDibujo(siguienteAbierto);
-              if (!siguienteAbierto) {
-                cancelarRedibujo();
-              }
-            }}
-          >
-            <Pencil className="h-4 w-4" />
-          </Button>
-
-          {panelTrazoAbierto && (
-            <Card className="w-72 shadow-lg">
+          {!panelTrazoAbierto ? (
+            <Button
+              type="button"
+              size="sm"
+              className="gap-1.5 shadow-lg"
+              onClick={() => {
+                setPanelTrazoAbierto(true);
+                setModoDibujo(true);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Trazar potrero
+            </Button>
+          ) : (
+            <Card className="w-72 border-primary/40 bg-background/95 shadow-xl backdrop-blur">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm">
+                <CardTitle className="text-sm font-semibold">
                   {potreroEnRedibujo
-                    ? `Redibujar #${potreroEnRedibujo.numero} · ${potreroEnRedibujo.nombre}`
-                    : "Trazar potrero"}
+                    ? `Redibujando: ${potreroEnRedibujo.nombre}`
+                    : `Trazar Potrero #${siguienteNumero}`}
                 </CardTitle>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  aria-label="Cerrar panel de trazo"
+                  aria-label="Cerrar panel de trazado"
                   className="h-6 w-6"
                   onClick={() => {
-                    setPanelTrazoAbierto(false);
                     setModoDibujo(false);
                     setDibujandoLapiz(false);
-                    cancelarRedibujo();
+                    setPanelTrazoAbierto(false);
+                    setPotreroEnRedibujo(null);
                   }}
                 >
                   <X className="h-3.5 w-3.5" />
                 </Button>
               </CardHeader>
-              <CardContent className="space-y-2.5">
-                {potreroEnRedibujo && (
-                  <div className="flex items-center justify-between rounded-md border border-primary/40 bg-primary/10 px-2 py-1 text-[11px]">
-                    <span>Editando coordenadas actuales</span>
-                    <button
-                      type="button"
-                      onClick={cancelarRedibujo}
-                      className="font-semibold underline"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                )}
-
+              <CardContent className="space-y-3 text-xs">
                 <div className="grid grid-cols-2 gap-1.5">
                   <Button
                     type="button"
                     size="sm"
                     variant={herramienta === "lapiz" ? "default" : "outline"}
-                    className="gap-1.5"
-                    onClick={() => setHerramienta("lapiz")}
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={() => {
+                      setHerramienta("lapiz");
+                      setModoDibujo(true);
+                    }}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     Lápiz
@@ -1209,131 +1155,125 @@ export function PotrerosMapClient() {
                     type="button"
                     size="sm"
                     variant={herramienta === "puntos" ? "default" : "outline"}
-                    className="gap-1.5"
-                    onClick={() => setHerramienta("puntos")}
+                    className="h-8 gap-1.5 text-xs"
+                    onClick={() => {
+                      setHerramienta("puntos");
+                      setModoDibujo(true);
+                    }}
                   >
                     <MousePointerClick className="h-3.5 w-3.5" />
                     Puntos
                   </Button>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
+                <p className="text-muted-foreground">
+                  {herramienta === "lapiz"
+                    ? "Mantén presionado y arrastra sobre el potrero para dibujarlo."
+                    : "Haz clic en cada vértice del potrero (mínimo 3 puntos)."}
+                </p>
+
+                <div className="flex items-center justify-between rounded-md bg-muted/60 px-2.5 py-1.5">
+                  <span className="text-muted-foreground">
+                    Puntos trazados:
+                  </span>
+                  <span className="font-semibold text-foreground">
+                    {puntosActuales.length}
+                  </span>
+                </div>
+
+                {potreroEnRedibujo && (
                   <Button
                     type="button"
-                    size="sm"
-                    variant={modoDibujo ? "default" : "secondary"}
-                    onClick={() => setModoDibujo((prev) => !prev)}
-                  >
-                    {modoDibujo ? "Pausar" : "Activar trazo"}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={puntosActuales.length === 0}
-                    onClick={() =>
-                      setPuntosActuales((prev) => prev.slice(0, -1))
-                    }
-                  >
-                    Deshacer
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
                     variant="ghost"
+                    size="sm"
+                    className="h-7 w-full text-xs text-muted-foreground"
+                    onClick={cancelarRedibujo}
+                  >
+                    Cancelar redibujo de {potreroEnRedibujo.nombre}
+                  </Button>
+                )}
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 flex-1 text-xs"
                     disabled={puntosActuales.length === 0}
                     onClick={() => setPuntosActuales([])}
                   >
                     Limpiar
                   </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 flex-1 text-xs"
+                    disabled={puntosActuales.length < 3}
+                    onClick={() => {
+                      if (potreroEnRedibujo) {
+                        setNombrePotrero(potreroEnRedibujo.nombre);
+                        setTipoPastura(
+                          potreroEnRedibujo.pastura === "Sin especificar"
+                            ? ""
+                            : potreroEnRedibujo.pastura
+                        );
+                        setEstadoPotrero(potreroEnRedibujo.estado);
+                        setAreaM2Input(String(potreroEnRedibujo.area_m2 || 0));
+                      } else {
+                        setNombrePotrero(`Potrero ${siguienteNumero}`);
+                        setTipoPastura("");
+                        setEstadoPotrero("En Descanso");
+                        setAreaM2Input("0");
+                      }
+                      setModalAbierto(true);
+                    }}
+                  >
+                    {potreroEnRedibujo
+                      ? "Guardar coords"
+                      : `Guardar #${siguienteNumero}`}
+                  </Button>
                 </div>
-
-                <p className="text-[11px] text-muted-foreground">
-                  {herramienta === "lapiz"
-                    ? "Mantén clic y arrastra para bordear el potrero."
-                    : "Haz clic en cada esquina para cerrar el potrero."}
-                </p>
-
-                <p className="text-xs text-muted-foreground">
-                  Vértices: <strong>{puntosActuales.length}</strong> |
-                  Guardados: <strong>{potreros.length}</strong>
-                </p>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  className="w-full"
-                  disabled={puntosActuales.length < 3}
-                  onClick={() => {
-                    setModoDibujo(false);
-                    setDibujandoLapiz(false);
-                    if (potreroEnRedibujo) {
-                      setNombrePotrero(potreroEnRedibujo.nombre);
-                      setEstadoPotrero(potreroEnRedibujo.estado);
-                      setTipoPastura(
-                        potreroEnRedibujo.pastura === "Sin especificar"
-                          ? ""
-                          : potreroEnRedibujo.pastura
-                      );
-                      setAreaM2Input(
-                        String(calcularAreaPorcentaje(puntosActuales))
-                      );
-                    } else {
-                      setNombrePotrero(`Potrero ${siguienteNumero}`);
-                      setEstadoPotrero("En Descanso");
-                      setTipoPastura("");
-                      setAreaM2Input(
-                        String(calcularAreaPorcentaje(puntosActuales))
-                      );
-                    }
-                    setModalAbierto(true);
-                  }}
-                >
-                  {potreroEnRedibujo
-                    ? `Guardar nuevas coordenadas #${potreroEnRedibujo.numero}`
-                    : `Guardar potrero #${siguienteNumero}`}
-                </Button>
               </CardContent>
             </Card>
           )}
         </div>
       )}
 
-      {esAdmin && (
-        <Dialog open={modalAbierto} onOpenChange={setModalAbierto}>
-          <DialogContent onClick={(e) => e.stopPropagation()}>
-            <DialogHeader>
-              <DialogTitle>
-                {potreroEnRedibujo
-                  ? `Actualizar coordenadas · Potrero #${potreroEnRedibujo.numero}`
-                  : `Guardar potrero #${siguienteNumero}`}
-              </DialogTitle>
-            </DialogHeader>
-            <form
-              onSubmit={(e) => void guardarPotrero(e)}
-              className="space-y-4"
-            >
-              <div className="space-y-2">
-                <Label htmlFor="nombre">Nombre del potrero</Label>
-                <Input
-                  id="nombre"
-                  value={nombrePotrero}
-                  onChange={(e) => setNombrePotrero(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="estado">Estado</Label>
+      <Dialog open={modalAbierto} onOpenChange={setModalAbierto}>
+        <DialogContent
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          className="sm:max-w-md"
+        >
+          <DialogHeader>
+            <DialogTitle>
+              {potreroEnRedibujo
+                ? `Actualizar coordenadas · ${potreroEnRedibujo.nombre}`
+                : `Guardar Potrero #${siguienteNumero}`}
+            </DialogTitle>
+          </DialogHeader>
+          <form onSubmit={guardarPotrero} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="nombre-potrero">Nombre del potrero</Label>
+              <Input
+                id="nombre-potrero"
+                placeholder="Ej. Potrero Norte"
+                value={nombrePotrero}
+                onChange={(e) => setNombrePotrero(e.target.value)}
+                autoFocus
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="estado-potrero">Estado</Label>
                 <Select
                   value={estadoPotrero}
-                  onValueChange={(val) => {
-                    if (val !== null) {
-                      setEstadoPotrero(val);
-                    }
-                  }}
+                  onValueChange={(val) => setEstadoPotrero(val ?? "En Descanso")}
                 >
-                  <SelectTrigger id="estado">
-                    <SelectValue />
+                  <SelectTrigger id="estado-potrero">
+                    <SelectValue placeholder="Selecciona estado" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="En Descanso">En Descanso</SelectItem>
@@ -1342,43 +1282,59 @@ export function PotrerosMapClient() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="area_m2">Área (m²)</Label>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="area-potrero">Área (m²)</Label>
                 <Input
-                  id="area_m2"
+                  id="area-potrero"
                   type="number"
-                  min={0}
-                  step="any"
+                  min="0"
+                  step="0.01"
                   value={areaM2Input}
                   onChange={(e) => setAreaM2Input(e.target.value)}
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="pastura">Tipo de pastura</Label>
-                <Input
-                  id="pastura"
-                  value={tipoPastura}
-                  onChange={(e) => setTipoPastura(e.target.value)}
-                  placeholder="Ej. Kikuyo, Estrella"
-                />
-              </div>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={guardando}
-                  onClick={() => setModalAbierto(false)}
-                >
-                  Cancelar
-                </Button>
-                <Button type="submit" disabled={guardando}>
-                  {guardando ? "Guardando..." : "Guardar"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="pastura-potrero">Tipo de pastura</Label>
+              <Input
+                id="pastura-potrero"
+                placeholder="Ej. Kikuyo, Estrella, Brachiaria"
+                value={tipoPastura}
+                onChange={(e) => setTipoPastura(e.target.value)}
+              />
+            </div>
+
+            <div className="rounded-md bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+              Vértices trazados: <strong>{puntosActuales.length}</strong> · Área
+              estimada en mapa:{" "}
+              <strong>{calcularAreaPorcentaje(puntosActuales)}%</strong>
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setModalAbierto(false)}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={guardando || puntosActuales.length < 3}
+              >
+                {guardando
+                  ? "Guardando..."
+                  : potreroEnRedibujo
+                  ? "Actualizar coordenadas"
+                  : "Guardar potrero"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
+
+export default PotrerosMap;

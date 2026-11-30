@@ -57,7 +57,7 @@ export default function Page() {
   return (
     <div className="@container/main flex flex-1 flex-col gap-2">
       <div className="flex flex-col gap-4 md:gap-6">
-        <SectionCards />
+        <SectionCards bovinoId={bovinoId} />
 
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 lg:px-6">
           <div className="flex flex-col">
@@ -65,7 +65,7 @@ export default function Page() {
               Indicadores por vaca
             </h2>
             <p className="text-xs text-muted-foreground">
-              Filtra producción de leche y pesajes por animal o consulta todo el hato
+              Filtra días en lactancia, producción de leche y pesajes por animal o consulta todo el hato
             </p>
           </div>
 

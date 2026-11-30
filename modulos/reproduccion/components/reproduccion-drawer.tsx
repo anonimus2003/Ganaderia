@@ -33,14 +33,15 @@ import { Separator } from "@/components/ui/separator"
 export const TIPO_REPRODUCCION_OPTIONS = [
   { label: "I.Artificial", value: "I.Artificial" },
   { label: "Monta Natural", value: "Monta Natural" },
+  { label: "Transferencia de Embriones", value: "Transf.Embrion" },
+  { label: "Celo no Servido", value: "Celo no servido" },
 ] as const
 
 export const ESTADO_INSEMINACION_OPTIONS = [
   { label: "Pendiente", value: "Pendiente" },
-  { label: "Preñada", value: "Preñada" },
-  { label: "Vacía", value: "Vacía" },
-  { label: "Aborto", value: "Aborto" },
-  { label: "Parida", value: "Parida" },
+  { label: "Confirmada", value: "Confirmada" },
+  { label: "Fallida", value: "Fallida" },
+  { label: "Gestante", value: "Gestante" },
 ] as const
 
 export const reproduccionSchema = z.object({
@@ -95,7 +96,11 @@ export interface ReproduccionFilterState {
 }
 
 function getTodayDateString(): string {
-  return new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, "0")
+  const day = String(now.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
 }
 
 function createEmptyReproduccion(): ReproduccionPayload {
@@ -151,6 +156,7 @@ export function ReproduccionDrawer({
   const [formValues, setFormValues] = React.useState<ReproduccionPayload>(() =>
     createEmptyReproduccion()
   )
+  const [formError, setFormError] = React.useState<string | null>(null)
   const [draftFilters, setDraftFilters] =
     React.useState<ReproduccionFilterState>(filters)
 
@@ -172,6 +178,7 @@ export function ReproduccionDrawer({
 
   React.useEffect(() => {
     if (!open) return
+    setFormError(null)
 
     if ((mode === "edit" || mode === "view") && item) {
       const serviciosNum =
@@ -180,7 +187,7 @@ export function ReproduccionDrawer({
           : Number(item.numero_servicios)
 
       setFormValues({
-        bovino_id: item.bovino_id,
+        bovino_id: item.bovino_id ?? "",
         toro_pajilla: item.toro_pajilla ?? "",
         raza_toro: item.raza_toro ?? "",
         numero_servicios:
@@ -197,13 +204,23 @@ export function ReproduccionDrawer({
       })
     } else if (mode === "create") {
       setFormValues(createEmptyReproduccion())
-    } else if (mode === "filter") {
+    }
+  }, [open, mode, item])
+
+  React.useEffect(() => {
+    if (open && mode === "filter") {
       setDraftFilters(filters)
     }
-  }, [open, mode, item, filters])
+  }, [open, mode, filters])
 
   async function handleSaveSubmit(e: React.FormEvent) {
     e.preventDefault()
+    setFormError(null)
+
+    if (!formValues.bovino_id.trim()) {
+      setFormError("Debes seleccionar una hembra o bovino.")
+      return
+    }
 
     const serviciosLimpiados = Number.isFinite(Number(formValues.numero_servicios))
       ? Math.max(1, Math.trunc(Number(formValues.numero_servicios)))
@@ -228,6 +245,14 @@ export function ReproduccionDrawer({
       observaciones: formValues.observaciones?.trim()
         ? formValues.observaciones.trim()
         : null,
+    }
+
+    const parsed = reproduccionSchema.safeParse(cleanPayload)
+    if (!parsed.success) {
+      setFormError(
+        parsed.error.issues[0]?.message ?? "Revisa los campos del formulario."
+      )
+      return
     }
 
     try {
@@ -321,11 +346,11 @@ export function ReproduccionDrawer({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-rep-tipo">Tipo</Label>
                       <Select
-                        value={draftFilters.tipo}
+                        value={draftFilters.tipo ?? "ALL"}
                         onValueChange={(value) =>
                           setDraftFilters((prev) => ({
                             ...prev,
@@ -356,7 +381,7 @@ export function ReproduccionDrawer({
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-rep-estado">Estado</Label>
                       <Select
-                        value={draftFilters.estado}
+                        value={draftFilters.estado ?? "ALL"}
                         onValueChange={(value) =>
                           setDraftFilters((prev) => ({
                             ...prev,
@@ -400,7 +425,7 @@ export function ReproduccionDrawer({
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-rep-desde">Desde</Label>
                       <Input
@@ -438,17 +463,24 @@ export function ReproduccionDrawer({
                   onSubmit={handleSaveSubmit}
                   className="flex flex-col gap-4"
                 >
+                  {formError && (
+                    <div className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      {formError}
+                    </div>
+                  )}
+
                   <div className="flex flex-col gap-2">
                     <Label htmlFor="rep-bovino">Hembra / Bovino *</Label>
                     <Select
                       disabled={isReadOnly || isSubmitting}
-                      value={formValues.bovino_id || undefined}
-                      onValueChange={(value) =>
+                      value={formValues.bovino_id ?? ""}
+                      onValueChange={(value) => {
+                        setFormError(null)
                         setFormValues((prev) => ({
                           ...prev,
                           bovino_id: value ?? "",
                         }))
-                      }
+                      }}
                       items={bovinoSelectItems}
                     >
                       <SelectTrigger id="rep-bovino" className="w-full">
@@ -466,7 +498,7 @@ export function ReproduccionDrawer({
                     </Select>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="rep-toro">Toro / Pajilla *</Label>
                       <Input
@@ -501,12 +533,12 @@ export function ReproduccionDrawer({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="rep-tipo">Tipo</Label>
                       <Select
                         disabled={isReadOnly || isSubmitting}
-                        value={formValues.tipo || "I.Artificial"}
+                        value={formValues.tipo ?? "I.Artificial"}
                         onValueChange={(value) =>
                           setFormValues((prev) => ({
                             ...prev,
@@ -555,7 +587,7 @@ export function ReproduccionDrawer({
                       <Label htmlFor="rep-estado">Estado</Label>
                       <Select
                         disabled={isReadOnly || isSubmitting}
-                        value={formValues.estado || "Pendiente"}
+                        value={formValues.estado ?? "Pendiente"}
                         onValueChange={(value) =>
                           setFormValues((prev) => ({
                             ...prev,
@@ -599,7 +631,7 @@ export function ReproduccionDrawer({
 
                   <Separator />
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="rep-fecha-insem">
                         Fecha inseminación / servicio *
@@ -636,7 +668,7 @@ export function ReproduccionDrawer({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="rep-fecha-prob-parto">
                         Probable parto

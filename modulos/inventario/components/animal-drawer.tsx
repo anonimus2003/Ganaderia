@@ -100,6 +100,10 @@ const CATEGORIA_OPTIONS = [
   { label: "Vaca en producción", value: "Vaca en producción" },
   { label: "Vaca seca", value: "Vaca seca" },
   { label: "Toro reproductor", value: "Toro reproductor" },
+  { label: "Vaca en Produccion vacia", value: "Vaca en Produccion Vacia" },
+  { label: "Vaca en Produccion Gestante", value: "Vaca en Produccion Gestante" },
+  { label: "Novilla de Vientre", value: "Novilla de Vientre" },
+
 ]
 
 const ORIGEN_OPTIONS = [

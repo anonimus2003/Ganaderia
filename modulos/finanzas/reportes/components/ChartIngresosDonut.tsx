@@ -3,7 +3,7 @@
 import * as React from "react"
 import { TrendingUp, TrendingDown } from "lucide-react"
 import { Label, Pie, PieChart } from "recharts"
-import { createClient } from "@/lib/client"
+import type { CajaMovimientoRow } from "@/modulos/finanzas/reportes/components/finanzas-dashboard-client"
 
 import {
   Card,
@@ -20,19 +20,12 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 
-export const description = "A donut chart showing income categories"
-
-interface CajaIngresoRow {
-  categoria: string
-  monto: number | string
-  fecha: string
-}
+export const description = "A donut chart showing active income categories"
 
 interface CategoriaIngresoItem {
   key: string
   categoria: string
   monto: number
-  valorGrafico: number
   fill: string
 }
 
@@ -52,40 +45,16 @@ const COLORES_INGRESO = [
   "#06b6d4",
 ] as const
 
-const chartConfig = {
-  monto: {
-    label: "Ingresos (COP)",
-  },
-  venta_de_leche: {
-    label: "Venta de leche",
-    color: "#22c55e",
-  },
-  venta_de_ganado: {
-    label: "Venta de ganado",
-    color: "#3b82f6",
-  },
-  venta_de_terneros: {
-    label: "Venta de terneros",
-    color: "#eab308",
-  },
-  subproductos_y_quesos: {
-    label: "Subproductos y quesos",
-    color: "#a855f7",
-  },
-  otros_ingresos: {
-    label: "Otros ingresos",
-    color: "#06b6d4",
-  },
-} satisfies ChartConfig
-
 function normalizarClaveCategoria(categoria: string): string {
-  return categoria
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_|_$/g, "")
+  return (
+    categoria
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "") || "categoria"
+  )
 }
 
 function formatearMonedaCorta(valor: number): string {
@@ -106,274 +75,255 @@ function formatearMonedaCompleta(valor: number): string {
   }).format(valor)
 }
 
-function construirItemsBaseIngresos(
-  totalIngresos: number
-): CategoriaIngresoItem[] {
-  const pesoVacio = Math.max(1000, Math.round(totalIngresos * 0.08))
-  return CATEGORIAS_INGRESO.map((categoria, index) => ({
-    key: normalizarClaveCategoria(categoria),
-    categoria,
-    monto: 0,
-    valorGrafico: pesoVacio,
-    fill: COLORES_INGRESO[index % COLORES_INGRESO.length],
-  }))
+interface ChartIngresosDonutProps {
+  movimientos: CajaMovimientoRow[]
+  todosLosMovimientos?: CajaMovimientoRow[]
+  cargando?: boolean
+  errorMsg?: string | null
+  etiquetaPeriodo?: string
 }
 
-export function ChartIngresosDonut() {
-  const supabase = React.useMemo(() => createClient(), [])
+export function ChartIngresosDonut({
+  movimientos,
+  todosLosMovimientos,
+  cargando = false,
+  errorMsg = null,
+  etiquetaPeriodo = "Todo el historial",
+}: ChartIngresosDonutProps) {
+  const baseComparacion = todosLosMovimientos ?? movimientos
 
-  const [categoriasData, setCategoriasData] = React.useState<
-    CategoriaIngresoItem[]
-  >(() => construirItemsBaseIngresos(0))
-  const [cargando, setCargando] = React.useState(true)
-  const [variacionMesPct, setVariacionMesPct] = React.useState<number | null>(
-    null
-  )
-  const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
+  const { categoriasData, variacionMesPct } = React.useMemo(() => {
+    const totalesPorCategoria = new Map<string, number>()
 
-  React.useEffect(() => {
-    let activo = true
+    for (const fila of movimientos) {
+      if (fila.tipo !== "ingreso") continue
+      const monto = Number(fila.monto)
+      if (!Number.isFinite(monto) || monto <= 0) continue
 
-    async function cargarIngresosPorCategoria() {
-      const { data, error } = await supabase
-        .from("caja")
-        .select("categoria, monto, fecha")
-        .eq("tipo", "ingreso")
-
-      if (!activo) return
-
-      if (error) {
-        setErrorMsg(error.message)
-        setCategoriasData(construirItemsBaseIngresos(0))
-        setCargando(false)
-        return
-      }
-
-      const filas = (data ?? []) as CajaIngresoRow[]
-      const totalesPorCategoria = new Map<string, number>()
-
-      for (const cat of CATEGORIAS_INGRESO) {
-        totalesPorCategoria.set(cat, 0)
-      }
-
-      const ahora = new Date()
-      const mesActual = ahora.getMonth()
-      const anioActual = ahora.getFullYear()
-
-      const fechaMesAnterior = new Date(anioActual, mesActual - 1, 1)
-      const mesAnterior = fechaMesAnterior.getMonth()
-      const anioAnterior = fechaMesAnterior.getFullYear()
-
-      let ingresosMesActual = 0
-      let ingresosMesAnterior = 0
-      let acumuladoTotal = 0
-
-      for (const fila of filas) {
-        const monto = Number(fila.monto)
-        if (!Number.isFinite(monto) || monto <= 0) continue
-
-        const categoriaNombre =
-          CATEGORIAS_INGRESO.find((c) => c === fila.categoria) ??
-          "Otros ingresos"
-
-        totalesPorCategoria.set(
-          categoriaNombre,
-          (totalesPorCategoria.get(categoriaNombre) ?? 0) + monto
-        )
-        acumuladoTotal += monto
-
-        if (fila.fecha) {
-          const fecha = new Date(fila.fecha)
-          if (!Number.isNaN(fecha.getTime())) {
-            if (
-              fecha.getFullYear() === anioActual &&
-              fecha.getMonth() === mesActual
-            ) {
-              ingresosMesActual += monto
-            } else if (
-              fecha.getFullYear() === anioAnterior &&
-              fecha.getMonth() === mesAnterior
-            ) {
-              ingresosMesAnterior += monto
-            }
-          }
-        }
-      }
-
-      const pesoMinimoVisible = Math.max(1000, Math.round(acumuladoTotal * 0.08))
-
-      const listaCompleta: CategoriaIngresoItem[] = CATEGORIAS_INGRESO.map(
-        (categoria, index) => {
-          const montoReal = totalesPorCategoria.get(categoria) ?? 0
-          return {
-            key: normalizarClaveCategoria(categoria),
-            categoria,
-            monto: montoReal,
-            valorGrafico: montoReal > 0 ? montoReal : pesoMinimoVisible,
-            fill: COLORES_INGRESO[index % COLORES_INGRESO.length],
-          }
-        }
+      const categoriaLimpia = fila.categoria?.trim() || "Otros ingresos"
+      totalesPorCategoria.set(
+        categoriaLimpia,
+        (totalesPorCategoria.get(categoriaLimpia) ?? 0) + monto
       )
-
-      const variacion =
-        ingresosMesAnterior > 0
-          ? Number(
-              (
-                ((ingresosMesActual - ingresosMesAnterior) /
-                  ingresosMesAnterior) *
-                100
-              ).toFixed(1)
-            )
-          : null
-
-      setCategoriasData(listaCompleta)
-      setVariacionMesPct(variacion)
-      setErrorMsg(null)
-      setCargando(false)
     }
 
-    void cargarIngresosPorCategoria()
-    return () => {
-      activo = false
+    const itemsActivos: CategoriaIngresoItem[] = Array.from(
+      totalesPorCategoria.entries()
+    )
+      .filter(([, monto]) => monto > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([categoria, monto], index) => {
+        const idxColor = CATEGORIAS_INGRESO.indexOf(
+          categoria as (typeof CATEGORIAS_INGRESO)[number]
+        )
+        const colorAsignado =
+          idxColor >= 0
+            ? COLORES_INGRESO[idxColor % COLORES_INGRESO.length]
+            : COLORES_INGRESO[index % COLORES_INGRESO.length]
+
+        return {
+          key: `${normalizarClaveCategoria(categoria)}_${index}`,
+          categoria,
+          monto,
+          fill: colorAsignado,
+        }
+      })
+
+    const ahora = new Date()
+    const mesActual = ahora.getMonth()
+    const anioActual = ahora.getFullYear()
+    const fechaMesAnterior = new Date(anioActual, mesActual - 1, 1)
+    const mesAnterior = fechaMesAnterior.getMonth()
+    const anioAnterior = fechaMesAnterior.getFullYear()
+
+    let ingresosMesActual = 0
+    let ingresosMesAnterior = 0
+
+    for (const fila of baseComparacion) {
+      if (fila.tipo !== "ingreso") continue
+      const monto = Number(fila.monto)
+      if (!Number.isFinite(monto) || monto <= 0 || !fila.fecha) continue
+
+      const fecha = new Date(fila.fecha)
+      if (Number.isNaN(fecha.getTime())) continue
+
+      if (
+        fecha.getFullYear() === anioActual &&
+        fecha.getMonth() === mesActual
+      ) {
+        ingresosMesActual += monto
+      } else if (
+        fecha.getFullYear() === anioAnterior &&
+        fecha.getMonth() === mesAnterior
+      ) {
+        ingresosMesAnterior += monto
+      }
     }
-  }, [supabase])
+
+    const variacion =
+      ingresosMesAnterior > 0
+        ? Number(
+            (
+              ((ingresosMesActual - ingresosMesAnterior) / ingresosMesAnterior) *
+              100
+            ).toFixed(1)
+          )
+        : null
+
+    return { categoriasData: itemsActivos, variacionMesPct: variacion }
+  }, [movimientos, baseComparacion])
 
   const totalIngresos = React.useMemo(() => {
     return categoriasData.reduce((acc, curr) => acc + curr.monto, 0)
+  }, [categoriasData])
+
+  const chartConfig = React.useMemo(() => {
+    const config: ChartConfig = {
+      monto: {
+        label: "Ingresos (COP)",
+      },
+    }
+
+    for (const item of categoriasData) {
+      config[item.key] = {
+        label: item.categoria,
+        color: item.fill,
+      }
+    }
+
+    return config
   }, [categoriasData])
 
   const tendenciaPositiva = (variacionMesPct ?? 0) >= 0
 
   return (
     <Card className="flex flex-col">
-      <CardHeader className="items-center pb-0">
+      <CardHeader className="items-center pb-2 text-center">
         <CardTitle>¿De dónde viene el dinero? (Ingresos)</CardTitle>
-        <CardDescription>
-          Todas las categorías de ingresos con su monto en el gráfico
-        </CardDescription>
+        <CardDescription>{etiquetaPeriodo}</CardDescription>
       </CardHeader>
-      <CardContent className="flex-1 pb-0">
+
+      <CardContent className="flex flex-1 flex-col items-center justify-center gap-4 pb-2">
         {cargando ? (
-          <div className="mx-auto flex h-[300px] items-center justify-center text-sm text-muted-foreground">
+          <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
             Cargando ingresos...
           </div>
         ) : errorMsg ? (
-          <div className="mx-auto flex h-[300px] items-center justify-center px-4 text-center text-sm text-destructive">
+          <div className="flex h-[240px] items-center justify-center px-4 text-center text-sm text-destructive">
             {errorMsg}
           </div>
+        ) : categoriasData.length === 0 ? (
+          <div className="flex h-[240px] items-center justify-center px-4 text-center text-sm text-muted-foreground">
+            No hay categorías con ingresos en este periodo
+          </div>
         ) : (
-          <ChartContainer
-            config={chartConfig}
-            className="mx-auto aspect-square max-h-[310px]"
-          >
-            <PieChart>
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    nameKey="categoria"
-                    formatter={(_value, _name, item) => {
-                      const realMonto =
-                        (item?.payload as CategoriaIngresoItem | undefined)
-                          ?.monto ?? 0
-                      return formatearMonedaCompleta(realMonto)
+          <>
+            <ChartContainer
+              config={chartConfig}
+              className="mx-auto aspect-square h-[210px] w-full max-w-[230px]"
+            >
+              <PieChart>
+                <ChartTooltip
+                  cursor={false}
+                  content={
+                    <ChartTooltipContent
+                      hideLabel
+                      formatter={(_value, _name, item) => {
+                        const punto = item?.payload as
+                          | CategoriaIngresoItem
+                          | undefined
+                        const montoReal = punto?.monto ?? 0
+                        const pct =
+                          totalIngresos > 0
+                            ? ((montoReal / totalIngresos) * 100).toFixed(1)
+                            : "0"
+                        return `${punto?.categoria ?? "Ingreso"}: ${formatearMonedaCompleta(montoReal)} (${pct}%)`
+                      }}
+                    />
+                  }
+                />
+                <Pie
+                  data={categoriasData}
+                  dataKey="monto"
+                  nameKey="categoria"
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={58}
+                  outerRadius={90}
+                  paddingAngle={categoriasData.length > 1 ? 2 : 0}
+                  strokeWidth={2}
+                >
+                  <Label
+                    content={({ viewBox }) => {
+                      if (viewBox && "cx" in viewBox && "cy" in viewBox) {
+                        return (
+                          <text
+                            x={viewBox.cx}
+                            y={viewBox.cy}
+                            textAnchor="middle"
+                            dominantBaseline="middle"
+                          >
+                            <tspan
+                              x={viewBox.cx}
+                              y={(viewBox.cy || 0) - 8}
+                              className="fill-muted-foreground text-[11px] font-medium"
+                            >
+                              Total Ingresos
+                            </tspan>
+                            <tspan
+                              x={viewBox.cx}
+                              y={(viewBox.cy || 0) + 12}
+                              className="fill-foreground text-sm font-bold tabular-nums"
+                            >
+                              {formatearMonedaCorta(totalIngresos)}
+                            </tspan>
+                          </text>
+                        )
+                      }
                     }}
                   />
-                }
-              />
-              <Pie
-                data={categoriasData}
-                dataKey="valorGrafico"
-                nameKey="categoria"
-                cx="50%"
-                cy="50%"
-                innerRadius={56}
-                outerRadius={92}
-                paddingAngle={2}
-                strokeWidth={2}
-                labelLine={{ strokeWidth: 1 }}
-                label={({
-                  cx,
-                  cy,
-                  midAngle,
-                  outerRadius,
-                  index,
-                }) => {
-                  if (
-                    cx === undefined ||
-                    cy === undefined ||
-                    midAngle === undefined ||
-                    outerRadius === undefined ||
-                    index === undefined
-                  ) {
-                    return null
-                  }
-                  const item = categoriasData[index]
-                  if (!item) return null
+                </Pie>
+              </PieChart>
+            </ChartContainer>
 
-                  const RADIAN = Math.PI / 180
-                  const radius = Number(outerRadius) + 14
-                  const x = Number(cx) + radius * Math.cos(-midAngle * RADIAN)
-                  const y = Number(cy) + radius * Math.sin(-midAngle * RADIAN)
-                  const textAnchor = x > Number(cx) ? "start" : "end"
-
-                  return (
-                    <text
-                      x={x}
-                      y={y}
-                      textAnchor={textAnchor}
-                      dominantBaseline="central"
-                      className="fill-foreground text-[10px] font-medium"
-                    >
-                      <tspan x={x} dy="-5">
-                        {item.categoria}
-                      </tspan>
-                      <tspan
-                        x={x}
-                        dy="12"
-                        className="fill-muted-foreground text-[10px] font-semibold tabular-nums"
+            <div className="grid w-full grid-cols-1 gap-1.5 border-t pt-3 text-xs sm:grid-cols-2">
+              {categoriasData.map((item) => {
+                const pct =
+                  totalIngresos > 0
+                    ? ((item.monto / totalIngresos) * 100).toFixed(1)
+                    : "0"
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-1.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="size-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: item.fill }}
+                      />
+                      <span
+                        className="truncate font-medium"
+                        title={item.categoria}
                       >
-                        {formatearMonedaCorta(item.monto)}
-                      </tspan>
-                    </text>
-                  )
-                }}
-              >
-                <Label
-                  content={({ viewBox }) => {
-                    if (viewBox && "cx" in viewBox && "cy" in viewBox) {
-                      return (
-                        <text
-                          x={viewBox.cx}
-                          y={viewBox.cy}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                        >
-                          <tspan
-                            x={viewBox.cx}
-                            y={(viewBox.cy || 0) - 6}
-                            className="fill-muted-foreground text-[10px] font-medium"
-                          >
-                            Total Ingresos
-                          </tspan>
-                          <tspan
-                            x={viewBox.cx}
-                            y={(viewBox.cy || 0) + 12}
-                            className="fill-foreground text-base font-bold tabular-nums"
-                          >
-                            {formatearMonedaCorta(totalIngresos)}
-                          </tspan>
-                        </text>
-                      )
-                    }
-                  }}
-                />
-              </Pie>
-            </PieChart>
-          </ChartContainer>
+                        {item.categoria}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-semibold tabular-nums">
+                      {formatearMonedaCorta(item.monto)}{" "}
+                      <span className="font-normal text-muted-foreground">
+                        ({pct}%)
+                      </span>
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </>
         )}
       </CardContent>
-      <CardFooter className="flex-col gap-1.5 text-sm">
+
+      <CardFooter className="flex-col gap-1.5 pt-2 text-sm">
         <div className="flex items-center gap-2 leading-none font-medium">
           {variacionMesPct !== null ? (
             <>
