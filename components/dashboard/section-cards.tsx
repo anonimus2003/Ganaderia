@@ -39,6 +39,8 @@ interface MetricSummary {
   animalesTotales: number
   vacasEnOrdeno: number
   porcentajeVacasOrdeno: number
+  promedioLitrosPorAnimal: number
+  promedioLitrosPorBovino: Record<string, number>
 }
 
 const METRICAS_INICIALES: MetricSummary = {
@@ -49,6 +51,8 @@ const METRICAS_INICIALES: MetricSummary = {
   animalesTotales: 0,
   vacasEnOrdeno: 0,
   porcentajeVacasOrdeno: 0,
+  promedioLitrosPorAnimal: 0,
+  promedioLitrosPorBovino: {},
 }
 
 export interface SectionCardsProps {
@@ -121,11 +125,18 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
         bovinos.filter((b) => b.genero === "Hembra").map((b) => b.id)
       )
 
-      // 1. Producción hoy vs ayer
+      // 1. Producción hoy vs ayer + promedio por animal (últimos 7 días)
       let litrosHoy = 0
       let litrosAyer = 0
+      let litrosUltimos7Dias = 0
       const bovinosOrdenadosHoy = new Set<string>()
       const bovinosOrdenadosRecientes = new Set<string>()
+
+      // Acumulamos litros y días únicos ordeñados por animal en los últimos 7 días
+      const statsPorAnimal = new Map<
+        string,
+        { litrosTotal: number; diasOrdenados: Set<string> }
+      >()
 
       for (const fila of ordenos) {
         const litros = Number(fila.litros)
@@ -141,6 +152,17 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
           litrosAyer += litrosValidos
         }
 
+        if (fechaFila && fechaFila >= hace7Dias && fechaFila <= hoy) {
+          litrosUltimos7Dias += litrosValidos
+          const actual = statsPorAnimal.get(fila.bovino_id) ?? {
+            litrosTotal: 0,
+            diasOrdenados: new Set<string>(),
+          }
+          actual.litrosTotal += litrosValidos
+          actual.diasOrdenados.add(fechaFila)
+          statsPorAnimal.set(fila.bovino_id, actual)
+        }
+
         if (hembrasActivasIds.has(fila.bovino_id)) {
           bovinosOrdenadosRecientes.add(fila.bovino_id)
         }
@@ -150,6 +172,32 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
         litrosAyer > 0
           ? Number((((litrosHoy - litrosAyer) / litrosAyer) * 100).toFixed(1))
           : null
+
+      // Promedio diario por cada bovino en los días en que tuvo registro (últimos 7 días)
+      const promedioLitrosPorBovino: Record<string, number> = {}
+      let sumaPromediosAnimales = 0
+      let cantidadAnimalesConRegistro = 0
+
+      for (const [idBovino, stat] of statsPorAnimal.entries()) {
+        const dias = stat.diasOrdenados.size
+        if (dias > 0) {
+          const promDiarioAnimal = Number((stat.litrosTotal / dias).toFixed(1))
+          promedioLitrosPorBovino[idBovino] = promDiarioAnimal
+          sumaPromediosAnimales += promDiarioAnimal
+          cantidadAnimalesConRegistro += 1
+        }
+      }
+
+      // Promedio general por animal: promedio de los promedios diarios individuales
+      // (si no hay registros individuales, cae en litros 7d / animales con registro)
+      const promedioLitrosPorAnimal =
+        cantidadAnimalesConRegistro > 0
+          ? Number((sumaPromediosAnimales / cantidadAnimalesConRegistro).toFixed(1))
+          : litrosUltimos7Dias > 0 && bovinosOrdenadosRecientes.size > 0
+            ? Number(
+                (litrosUltimos7Dias / bovinosOrdenadosRecientes.size).toFixed(1)
+              )
+            : 0
 
       // 2. Días en lactancia desde `reproducciones` (último parto sin secado posterior)
       const ultimoPartoPorBovino = new Map<string, ReproduccionRow>()
@@ -210,6 +258,8 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
         animalesTotales,
         vacasEnOrdeno,
         porcentajeVacasOrdeno,
+        promedioLitrosPorAnimal,
+        promedioLitrosPorBovino,
       })
       setCargando(false)
     }
@@ -221,10 +271,14 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
   }, [supabase])
 
   const produccionAlAlza = (metricas.variacionProduccionPct ?? 0) >= 0
-  const vacaSeleccionada = bovinoId && bovinoId !== "ALL"
+  const vacaSeleccionada = Boolean(bovinoId && bovinoId !== "ALL")
   const diasLactanciaVaca = vacaSeleccionada
     ? (metricas.diasLactanciaPorBovino[bovinoId] ?? null)
     : null
+
+  const promedioBovinoSeleccionado = vacaSeleccionada
+    ? (metricas.promedioLitrosPorBovino[bovinoId] ?? 0)
+    : metricas.promedioLitrosPorAnimal
 
   const valorDiasLactanciaTexto = cargando
     ? "..."
@@ -235,7 +289,7 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
       : `${metricas.promedioDiasLactancia.toLocaleString("es-CO")} d`
 
   return (
-    <div className="grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-4 dark:*:data-[slot=card]:bg-card">
+    <div className="grid grid-cols-1 gap-4 px-4 *:data-[slot=card]:bg-linear-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs lg:px-6 @xl/main:grid-cols-2 @5xl/main:grid-cols-5 dark:*:data-[slot=card]:bg-card">
       <Card className="@container/card">
         <CardHeader>
           <CardDescription>Produccion Total Hoy</CardDescription>
@@ -352,6 +406,34 @@ export function SectionCards({ bovinoId = "ALL" }: SectionCardsProps) {
           </div>
           <div className="text-muted-foreground">
             Hembras activas con ordeño / lactancia
+          </div>
+        </CardFooter>
+      </Card>
+
+      <Card className="@container/card">
+        <CardHeader>
+          <CardDescription>Promedio por Animal</CardDescription>
+          <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+            {cargando
+              ? "..."
+              : `${promedioBovinoSeleccionado.toLocaleString("es-CO")} L`}
+          </CardTitle>
+          <CardAction>
+            <Badge variant="outline">
+              <TrendingUpIcon />
+              {vacaSeleccionada ? "Animal" : "7 días"}
+            </Badge>
+          </CardAction>
+        </CardHeader>
+        <CardFooter className="flex-col items-start gap-1.5 text-sm">
+          <div className="line-clamp-1 flex gap-2 font-medium">
+            {vacaSeleccionada
+              ? "Promedio diario del bovino seleccionado"
+              : "Litros promedio diario por animal"}{" "}
+            <TrendingUpIcon className="size-4" />
+          </div>
+          <div className="text-muted-foreground">
+            Tabla ordeño (últimos 7 días)
           </div>
         </CardFooter>
       </Card>
