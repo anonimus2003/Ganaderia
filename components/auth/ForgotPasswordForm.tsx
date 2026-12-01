@@ -3,8 +3,8 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
-import { cn } from "cn" // o "@/lib/utils" según tu alias
-import { createClient } from "@/lib/client" // Ajusta a tu ruta en lib/
+import { cn } from "@/lib/utils"
+import { createClient } from "@/lib/client"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -43,7 +43,7 @@ export function ForgotPasswordForm({
     setLoading(true)
 
     const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/auth/reset-password`,
+      redirectTo: `${window.location.origin}/auth/callback?next=/auth/reset-password`,
     })
 
     setLoading(false)
@@ -62,7 +62,7 @@ export function ForgotPasswordForm({
     if (onBackToLogin) {
       onBackToLogin()
     } else {
-      router.push("/login")
+      router.push("/auth")
     }
   }
 
@@ -70,19 +70,16 @@ export function ForgotPasswordForm({
     <div className={cn("flex flex-col gap-6", className)} {...props}>
       <Card>
         <CardHeader className="flex flex-col items-center space-y-2 text-center">
-          {/* Mismo logo y tamaño */}
           <img
             src="/logo.svg"
-            alt="Logo"
+            alt="Logo AGRONOVA"
             className="mb-2 h-24 w-auto object-contain"
           />
 
-          {/* Título con el mismo tono oscuro y tipografía */}
           <CardTitle className="text-2xl font-bold tracking-tight text-stone-900 dark:text-stone-100">
             ¿Olvidaste tu contraseña?
           </CardTitle>
 
-          {/* Instrucción clara para el usuario */}
           <CardDescription className="text-center text-stone-500">
             Ingresa tu correo electrónico y te enviaremos un enlace para restablecerla
           </CardDescription>
@@ -111,7 +108,7 @@ export function ForgotPasswordForm({
               </Button>
               <FieldDescription className="text-center">
                 <a
-                  href="/login"
+                  href="/auth"
                   onClick={handleBack}
                   className="font-medium text-stone-900 underline-offset-4 hover:underline dark:text-stone-100"
                 >
@@ -127,7 +124,7 @@ export function ForgotPasswordForm({
                   <Input
                     id="email"
                     type="email"
-                    placeholder="m@example.com"
+                    placeholder="usuario@agronova.com"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     disabled={loading}
@@ -143,7 +140,7 @@ export function ForgotPasswordForm({
                   <FieldDescription className="text-center">
                     ¿Recordaste tu contraseña?{" "}
                     <a
-                      href="/login"
+                      href="/auth"
                       onClick={handleBack}
                       className="font-medium text-stone-900 underline-offset-4 hover:underline dark:text-stone-100"
                     >

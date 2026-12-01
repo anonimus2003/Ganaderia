@@ -15,9 +15,8 @@ export async function GET(request: Request) {
   const tokenHash = searchParams.get("token_hash")
   const type = searchParams.get("type") as EmailOtpType | null
 
-  // Si viene type=recovery, por defecto mandamos a la pantalla de cambio de contraseña
   const destinoPorDefecto =
-    type === "recovery" ? "/auth/actualizar-password" : "/dashboard"
+    type === "recovery" ? "/auth/reset-password" : "/dashboard"
   const next = sanitizarRuta(searchParams.get("next"), destinoPorDefecto)
 
   const supabase = await createClient()
@@ -42,7 +41,7 @@ export async function GET(request: Request) {
     if (!error) {
       const destinoFinal =
         type === "recovery"
-          ? sanitizarRuta(searchParams.get("next"), "/auth/actualizar-password")
+          ? sanitizarRuta(searchParams.get("next"), "/auth/reset-password")
           : next
       return NextResponse.redirect(`${origin}${destinoFinal}`)
     }
@@ -51,10 +50,8 @@ export async function GET(request: Request) {
     )
   }
 
-  // 3. Si llega sin query params (por ejemplo con hash #access_token=...&type=recovery),
-  // redirigimos a la página de cambio de contraseña para que el cliente procese el hash
   if (type === "recovery") {
-    return NextResponse.redirect(`${origin}/auth/actualizar-password`)
+    return NextResponse.redirect(`${origin}/auth/reset-password`)
   }
 
   return NextResponse.redirect(`${origin}/auth?error=auth_callback_failed`)
