@@ -20,7 +20,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AGRONOVA",
+  title: "RUMINAX",
   description: "Plataforma de gestión y tecnología agrícola",
 };
 

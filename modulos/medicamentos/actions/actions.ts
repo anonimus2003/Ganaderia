@@ -46,13 +46,45 @@ export interface MedicamentosPageResult {
   error: string | null
 }
 
+function normalizeVia(raw: unknown): unknown {
+  const extracted =
+    typeof raw === "object" && raw !== null && "value" in raw
+      ? (raw as { value?: unknown }).value
+      : raw
+
+  if (typeof extracted !== "string") return extracted
+
+  const trimmed = extracted.trim()
+  if (!trimmed) return ""
+
+  // Coincidencia exacta
+  if ((VIAS_APLICACION as readonly string[]).includes(trimmed)) {
+    return trimmed
+  }
+
+  // Coincidencia insensible a mayúsculas o tildes (ej. "subcutanea" -> "Subcutánea")
+  const normalizeText = (str: string) =>
+    str
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+
+  const target = normalizeText(trimmed)
+  const matched = VIAS_APLICACION.find((v) => normalizeText(v) === target)
+
+  return matched ?? trimmed
+}
+
 const payloadSchema = z.object({
   bovino_id: z.string().trim().min(1, "Debes seleccionar un bovino"),
   medicamento: z.string().trim().min(1, "El medicamento es obligatorio"),
   dosis: z.string().trim().min(1, "La dosis es obligatoria"),
-  via: z.enum(VIAS_APLICACION, {
-    message: "Selecciona una vía de aplicación válida",
-  }),
+  via: z.preprocess(
+    normalizeVia,
+    z.enum(VIAS_APLICACION, {
+      message: "Selecciona una vía de aplicación válida",
+    })
+  ),
   fecha_aplicacion: z
     .string()
     .trim()
@@ -97,7 +129,7 @@ async function getAuthenticatedUser() {
   return { supabase, user }
 }
 
-async function ensureUserInPerfilesAndUsuarios(
+async function ensureUserInPerfiles(
   supabase: Awaited<ReturnType<typeof createClient>>,
   user: {
     id: string
@@ -123,14 +155,6 @@ async function ensureUserInPerfilesAndUsuarios(
       nombre,
       apellidos: apellidos || null,
       telefono: telefono || null,
-    },
-    { onConflict: "id", ignoreDuplicates: true }
-  )
-
-  await supabase.from("usuarios").upsert(
-    {
-      id: user.id,
-      email: user.email ?? null,
     },
     { onConflict: "id", ignoreDuplicates: true }
   )
@@ -263,7 +287,10 @@ export async function fetchMedicamentosPageAction(params: {
   }
 
   if (f?.via && f.via !== "ALL") {
-    query = query.eq("via", f.via)
+    const normalizedFilterVia = normalizeVia(f.via)
+    if (typeof normalizedFilterVia === "string" && normalizedFilterVia) {
+      query = query.eq("via", normalizedFilterVia)
+    }
   }
   if (f?.veterinario?.trim()) {
     query = query.ilike("veterinario", `%${f.veterinario.trim()}%`)
@@ -346,7 +373,7 @@ export async function createMedicamentoAction(
     }
   }
 
-  await ensureUserInPerfilesAndUsuarios(supabase, user)
+  await ensureUserInPerfiles(supabase, user)
 
   const { data, error } = await supabase
     .from("medicamentos")

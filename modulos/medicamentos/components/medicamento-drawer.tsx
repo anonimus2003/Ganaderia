@@ -76,6 +76,18 @@ export interface MedicamentoPayload {
   retiro_carne?: number | null
 }
 
+interface MedicamentoFormState {
+  bovino_id: string
+  medicamento: string
+  dosis: string
+  via: ViaAplicacion
+  fecha_aplicacion: string
+  veterinario: string
+  motivo: string
+  retiro_leche: string
+  retiro_carne: string
+}
+
 export type MedicamentoDrawerMode = "create" | "view" | "edit" | "filter" | null
 
 export interface MedicamentoFilterState {
@@ -91,11 +103,27 @@ const VIA_OPTIONS = VIAS_APLICACION.map((via) => ({
   value: via,
 }))
 
+function normalizeViaValue(value: unknown): ViaAplicacion {
+  const raw =
+    typeof value === "object" && value !== null && "value" in value
+      ? (value as { value?: unknown }).value
+      : value
+
+  if (
+    typeof raw === "string" &&
+    (VIAS_APLICACION as readonly string[]).includes(raw)
+  ) {
+    return raw as ViaAplicacion
+  }
+
+  return "Intramuscular"
+}
+
 function getTodayDateString(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
-function createEmptyMedicamento(): MedicamentoPayload {
+function createEmptyMedicamento(): MedicamentoFormState {
   return {
     bovino_id: "",
     medicamento: "",
@@ -104,8 +132,8 @@ function createEmptyMedicamento(): MedicamentoPayload {
     fecha_aplicacion: getTodayDateString(),
     veterinario: "",
     motivo: "",
-    retiro_leche: 0,
-    retiro_carne: 0,
+    retiro_leche: "",
+    retiro_carne: "",
   }
 }
 
@@ -141,7 +169,7 @@ export function MedicamentoDrawer({
   const isMobile = useIsMobile()
   const isReadOnly = mode === "view"
 
-  const [formValues, setFormValues] = React.useState<MedicamentoPayload>(() =>
+  const [formValues, setFormValues] = React.useState<MedicamentoFormState>(() =>
     createEmptyMedicamento()
   )
   const [draftFilters, setDraftFilters] =
@@ -171,14 +199,19 @@ export function MedicamentoDrawer({
         ? (item.via as ViaAplicacion)
         : "Intramuscular"
 
-      const lecheNum =
-        item.retiro_leche === null || item.retiro_leche === undefined
-          ? 0
-          : Number(item.retiro_leche)
-      const carneNum =
-        item.retiro_carne === null || item.retiro_carne === undefined
-          ? 0
-          : Number(item.retiro_carne)
+      const lecheStr =
+        item.retiro_leche === null ||
+        item.retiro_leche === undefined ||
+        Number(item.retiro_leche) === 0
+          ? ""
+          : String(item.retiro_leche)
+
+      const carneStr =
+        item.retiro_carne === null ||
+        item.retiro_carne === undefined ||
+        Number(item.retiro_carne) === 0
+          ? ""
+          : String(item.retiro_carne)
 
       setFormValues({
         bovino_id: item.bovino_id,
@@ -188,8 +221,8 @@ export function MedicamentoDrawer({
         fecha_aplicacion: item.fecha_aplicacion || getTodayDateString(),
         veterinario: item.veterinario ?? "",
         motivo: item.motivo ?? "",
-        retiro_leche: Number.isNaN(lecheNum) ? 0 : lecheNum,
-        retiro_carne: Number.isNaN(carneNum) ? 0 : carneNum,
+        retiro_leche: lecheStr,
+        retiro_carne: carneStr,
       })
     } else if (mode === "create") {
       setFormValues(createEmptyMedicamento())
@@ -201,21 +234,27 @@ export function MedicamentoDrawer({
   async function handleSaveSubmit(e: React.FormEvent) {
     e.preventDefault()
 
+    const lecheParsed =
+      formValues.retiro_leche.trim() === ""
+        ? 0
+        : Math.max(0, Math.trunc(Number(formValues.retiro_leche)))
+
+    const carneParsed =
+      formValues.retiro_carne.trim() === ""
+        ? 0
+        : Math.max(0, Math.trunc(Number(formValues.retiro_carne)))
+
     const cleanPayload: MedicamentoPayload = {
       bovino_id: formValues.bovino_id.trim(),
       medicamento: formValues.medicamento.trim(),
       dosis: formValues.dosis.trim(),
-      via: formValues.via,
+      via: normalizeViaValue(formValues.via),
       fecha_aplicacion:
         formValues.fecha_aplicacion.trim() || getTodayDateString(),
       veterinario: formValues.veterinario.trim(),
-      motivo: formValues.motivo?.trim() ? formValues.motivo.trim() : null,
-      retiro_leche: Number.isFinite(Number(formValues.retiro_leche))
-        ? Math.max(0, Math.trunc(Number(formValues.retiro_leche)))
-        : 0,
-      retiro_carne: Number.isFinite(Number(formValues.retiro_carne))
-        ? Math.max(0, Math.trunc(Number(formValues.retiro_carne)))
-        : 0,
+      motivo: formValues.motivo.trim() ? formValues.motivo.trim() : null,
+      retiro_leche: Number.isFinite(lecheParsed) ? lecheParsed : 0,
+      retiro_carne: Number.isFinite(carneParsed) ? carneParsed : 0,
     }
 
     try {
@@ -316,7 +355,12 @@ export function MedicamentoDrawer({
                         onValueChange={(value) =>
                           setDraftFilters((prev) => ({
                             ...prev,
-                            via: value ?? "ALL",
+                            via:
+                              typeof value === "object" &&
+                              value !== null &&
+                              "value" in value
+                                ? String((value as { value?: unknown }).value ?? "ALL")
+                                : (value ?? "ALL"),
                           }))
                         }
                         items={[{ label: "Todas", value: "ALL" }, ...VIA_OPTIONS]}
@@ -399,7 +443,12 @@ export function MedicamentoDrawer({
                       onValueChange={(value) =>
                         setFormValues((prev) => ({
                           ...prev,
-                          bovino_id: value ?? "",
+                          bovino_id:
+                            typeof value === "object" &&
+                            value !== null &&
+                            "value" in value
+                              ? String((value as { value?: unknown }).value ?? "")
+                              : (value ?? ""),
                         }))
                       }
                       items={bovinoSelectItems}
@@ -464,8 +513,7 @@ export function MedicamentoDrawer({
                         onValueChange={(value) =>
                           setFormValues((prev) => ({
                             ...prev,
-                            via:
-                              (value as ViaAplicacion) ?? "Intramuscular",
+                            via: normalizeViaValue(value),
                           }))
                         }
                         items={VIA_OPTIONS}
@@ -532,15 +580,13 @@ export function MedicamentoDrawer({
                         type="number"
                         min="0"
                         step="1"
+                        placeholder="0"
                         disabled={isReadOnly || isSubmitting}
-                        value={formValues.retiro_leche ?? 0}
+                        value={formValues.retiro_leche}
                         onChange={(e) =>
                           setFormValues((prev) => ({
                             ...prev,
-                            retiro_leche:
-                              e.target.value === ""
-                                ? 0
-                                : Math.max(0, Math.trunc(Number(e.target.value))),
+                            retiro_leche: e.target.value,
                           }))
                         }
                       />
@@ -555,15 +601,13 @@ export function MedicamentoDrawer({
                         type="number"
                         min="0"
                         step="1"
+                        placeholder="0"
                         disabled={isReadOnly || isSubmitting}
-                        value={formValues.retiro_carne ?? 0}
+                        value={formValues.retiro_carne}
                         onChange={(e) =>
                           setFormValues((prev) => ({
                             ...prev,
-                            retiro_carne:
-                              e.target.value === ""
-                                ? 0
-                                : Math.max(0, Math.trunc(Number(e.target.value))),
+                            retiro_carne: e.target.value,
                           }))
                         }
                       />
@@ -576,7 +620,7 @@ export function MedicamentoDrawer({
                       id="med-motivo"
                       disabled={isReadOnly || isSubmitting}
                       placeholder="Ej. Cojera, control parasitario, mastitis..."
-                      value={formValues.motivo ?? ""}
+                      value={formValues.motivo}
                       onChange={(e) =>
                         setFormValues((prev) => ({
                           ...prev,

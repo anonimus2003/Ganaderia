@@ -51,6 +51,15 @@ export interface OrdenoPayload {
   observaciones?: string | null
 }
 
+interface OrdenoFormState {
+  bovino_id: string
+  fecha: string
+  litros: string
+  jornada: "Mañana" | "Tarde"
+  concentrado_kg: string
+  observaciones: string
+}
+
 export type OrdenoDrawerMode = "create" | "view" | "edit" | "filter" | null
 
 export interface OrdenoFilterState {
@@ -65,17 +74,24 @@ const JORNADA_OPTIONS = [
   { label: "Tarde", value: "Tarde" },
 ]
 
+function extractSelectValue(value: unknown, fallback = ""): string {
+  if (typeof value === "object" && value !== null && "value" in value) {
+    return String((value as { value?: unknown }).value ?? fallback)
+  }
+  return typeof value === "string" ? value : fallback
+}
+
 function getTodayDateString(): string {
   return new Date().toISOString().slice(0, 10)
 }
 
-function createEmptyOrdeno(): OrdenoPayload {
+function createEmptyOrdeno(): OrdenoFormState {
   return {
     bovino_id: "",
     fecha: getTodayDateString(),
-    litros: 0,
+    litros: "",
     jornada: "Mañana",
-    concentrado_kg: 0,
+    concentrado_kg: "",
     observaciones: "",
   }
 }
@@ -112,7 +128,7 @@ export function OrdenoDrawer({
   const isMobile = useIsMobile()
   const isReadOnly = mode === "view"
 
-  const [formValues, setFormValues] = React.useState<OrdenoPayload>(() =>
+  const [formValues, setFormValues] = React.useState<OrdenoFormState>(() =>
     createEmptyOrdeno()
   )
   const [draftFilters, setDraftFilters] = React.useState<OrdenoFilterState>(filters)
@@ -138,10 +154,10 @@ export function OrdenoDrawer({
 
     if ((mode === "edit" || mode === "view") && item) {
       const litrosNum =
-        typeof item.litros === "number" ? item.litros : Number(item.litros ?? 0)
+        typeof item.litros === "number" ? item.litros : Number(item.litros)
       const concentradoNum =
         item.concentrado_kg === null || item.concentrado_kg === undefined
-          ? 0
+          ? NaN
           : typeof item.concentrado_kg === "number"
             ? item.concentrado_kg
             : Number(item.concentrado_kg)
@@ -149,9 +165,15 @@ export function OrdenoDrawer({
       setFormValues({
         bovino_id: item.bovino_id,
         fecha: item.fecha || getTodayDateString(),
-        litros: Number.isNaN(litrosNum) ? 0 : litrosNum,
+        litros:
+          Number.isFinite(litrosNum) && litrosNum !== 0
+            ? String(litrosNum)
+            : "",
         jornada: item.jornada === "Tarde" ? "Tarde" : "Mañana",
-        concentrado_kg: Number.isNaN(concentradoNum) ? 0 : concentradoNum,
+        concentrado_kg:
+          Number.isFinite(concentradoNum) && concentradoNum !== 0
+            ? String(concentradoNum)
+            : "",
         observaciones: item.observaciones ?? "",
       })
     } else if (mode === "create") {
@@ -164,17 +186,22 @@ export function OrdenoDrawer({
   async function handleSaveSubmit(e: React.FormEvent) {
     e.preventDefault()
 
+    const litrosParsed =
+      formValues.litros.trim() === "" ? 0 : Number(formValues.litros)
+    const concentradoParsed =
+      formValues.concentrado_kg.trim() === ""
+        ? 0
+        : Number(formValues.concentrado_kg)
+
     const cleanPayload: OrdenoPayload = {
       bovino_id: formValues.bovino_id.trim(),
       fecha: formValues.fecha.trim() || getTodayDateString(),
-      litros: Number.isFinite(Number(formValues.litros))
-        ? Number(formValues.litros)
-        : 0,
+      litros: Number.isFinite(litrosParsed) ? Math.max(0, litrosParsed) : 0,
       jornada: formValues.jornada === "Tarde" ? "Tarde" : "Mañana",
-      concentrado_kg: Number.isFinite(Number(formValues.concentrado_kg))
-        ? Number(formValues.concentrado_kg)
+      concentrado_kg: Number.isFinite(concentradoParsed)
+        ? Math.max(0, concentradoParsed)
         : 0,
-      observaciones: formValues.observaciones?.trim()
+      observaciones: formValues.observaciones.trim()
         ? formValues.observaciones.trim()
         : null,
     }
@@ -275,7 +302,7 @@ export function OrdenoDrawer({
                       onValueChange={(value) =>
                         setDraftFilters((prev) => ({
                           ...prev,
-                          jornada: value ?? "ALL",
+                          jornada: extractSelectValue(value, "ALL"),
                         }))
                       }
                       items={[{ label: "Todas", value: "ALL" }, ...JORNADA_OPTIONS]}
@@ -345,7 +372,7 @@ export function OrdenoDrawer({
                       onValueChange={(value) =>
                         setFormValues((prev) => ({
                           ...prev,
-                          bovino_id: value ?? "",
+                          bovino_id: extractSelectValue(value, ""),
                         }))
                       }
                       items={bovinoSelectItems}
@@ -388,13 +415,13 @@ export function OrdenoDrawer({
                       <Select
                         disabled={isReadOnly || isSubmitting}
                         value={formValues.jornada}
-                        onValueChange={(value) =>
+                        onValueChange={(value) => {
+                          const extracted = extractSelectValue(value, "Mañana")
                           setFormValues((prev) => ({
                             ...prev,
-                            jornada:
-                              value === "Tarde" ? "Tarde" : "Mañana",
+                            jornada: extracted === "Tarde" ? "Tarde" : "Mañana",
                           }))
-                        }
+                        }}
                         items={JORNADA_OPTIONS}
                       >
                         <SelectTrigger id="ordeno-jornada" className="w-full">
@@ -422,12 +449,13 @@ export function OrdenoDrawer({
                         step="0.01"
                         min="0"
                         max="999.99"
+                        placeholder="0.00"
                         disabled={isReadOnly || isSubmitting}
                         value={formValues.litros}
                         onChange={(e) =>
                           setFormValues((prev) => ({
                             ...prev,
-                            litros: e.target.value === "" ? 0 : Number(e.target.value),
+                            litros: e.target.value,
                           }))
                         }
                         required
@@ -442,13 +470,13 @@ export function OrdenoDrawer({
                         step="0.01"
                         min="0"
                         max="999.99"
+                        placeholder="0.00"
                         disabled={isReadOnly || isSubmitting}
-                        value={formValues.concentrado_kg ?? 0}
+                        value={formValues.concentrado_kg}
                         onChange={(e) =>
                           setFormValues((prev) => ({
                             ...prev,
-                            concentrado_kg:
-                              e.target.value === "" ? 0 : Number(e.target.value),
+                            concentrado_kg: e.target.value,
                           }))
                         }
                       />
@@ -461,7 +489,7 @@ export function OrdenoDrawer({
                       id="ordeno-observaciones"
                       disabled={isReadOnly || isSubmitting}
                       placeholder="Ej. Mastitis leve, buen apetito, cambio de potrero..."
-                      value={formValues.observaciones ?? ""}
+                      value={formValues.observaciones}
                       onChange={(e) =>
                         setFormValues((prev) => ({
                           ...prev,
