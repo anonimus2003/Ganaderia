@@ -298,7 +298,7 @@ export function OrdenoDrawer({
                   <div className="flex flex-col gap-2">
                     <Label htmlFor="filter-ordeno-jornada">Jornada</Label>
                     <Select
-                      value={draftFilters.jornada}
+                      value={draftFilters.jornada || "ALL"}
                       onValueChange={(value) =>
                         setDraftFilters((prev) => ({
                           ...prev,
@@ -368,7 +368,7 @@ export function OrdenoDrawer({
                     <Label htmlFor="ordeno-bovino">Bovino *</Label>
                     <Select
                       disabled={isReadOnly || isSubmitting}
-                      value={formValues.bovino_id || undefined}
+                      value={formValues.bovino_id || null}
                       onValueChange={(value) =>
                         setFormValues((prev) => ({
                           ...prev,

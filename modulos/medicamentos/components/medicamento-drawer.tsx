@@ -30,24 +30,10 @@ import {
 } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 
-export const VIAS_APLICACION = [
-  "Intramuscular",
-  "Subcutánea",
-  "Oral",
-  "Tópica",
-  "Intrauterina",
-  "Local",
-  "Intravenosa",
-  "Rectal",
-  "Intramamaria",
-  "Intraruminal",
-  "Intraperitonial",
-  "Ocular",
-  "Intradermica",
-  "Endovenosa",
-] as const
-
-export type ViaAplicacion = (typeof VIAS_APLICACION)[number]
+import {
+  VIAS_APLICACION,
+  type ViaAplicacion,
+} from "../constants"
 
 export const medicamentoSchema = z.object({
   id: z.string().uuid().optional(),
@@ -351,7 +337,7 @@ export function MedicamentoDrawer({
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="filter-med-via">Vía</Label>
                       <Select
-                        value={draftFilters.via}
+                        value={draftFilters.via || "ALL"}
                         onValueChange={(value) =>
                           setDraftFilters((prev) => ({
                             ...prev,
@@ -359,7 +345,10 @@ export function MedicamentoDrawer({
                               typeof value === "object" &&
                               value !== null &&
                               "value" in value
-                                ? String((value as { value?: unknown }).value ?? "ALL")
+                                ? String(
+                                    (value as { value?: unknown }).value ??
+                                      "ALL"
+                                  )
                                 : (value ?? "ALL"),
                           }))
                         }
@@ -439,7 +428,7 @@ export function MedicamentoDrawer({
                     <Label htmlFor="med-bovino">Bovino *</Label>
                     <Select
                       disabled={isReadOnly || isSubmitting}
-                      value={formValues.bovino_id || undefined}
+                      value={formValues.bovino_id || null}
                       onValueChange={(value) =>
                         setFormValues((prev) => ({
                           ...prev,
@@ -447,7 +436,9 @@ export function MedicamentoDrawer({
                             typeof value === "object" &&
                             value !== null &&
                             "value" in value
-                              ? String((value as { value?: unknown }).value ?? "")
+                              ? String(
+                                  (value as { value?: unknown }).value ?? ""
+                                )
                               : (value ?? ""),
                         }))
                       }
