@@ -1,15 +1,13 @@
 "use client"
 
 import * as React from "react"
-import { TrendingUp } from "lucide-react"
-import { Label, Pie, PieChart } from "recharts"
+import { Cell, Label, Pie, PieChart } from "recharts"
 import { createClient } from "@/lib/client"
 
 import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
@@ -20,7 +18,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 
-export const description = "A donut chart with text for cattle categories"
+export const description = "A donut chart with side category legend"
 
 interface BovinoCategoriaRow {
   id: string
@@ -35,12 +33,16 @@ interface PuntoCategoria {
   fill: string
 }
 
+// Paleta de colores inspirada en la imagen (naranja, verde, azul, púrpura, rojo, cian, índigo)
 const CHART_COLORS = [
-  "var(--chart-1)",
-  "var(--chart-2)",
-  "var(--chart-3)",
-  "var(--chart-4)",
-  "var(--chart-5)",
+  "#b45309", // Naranja / Terracota
+  "#2e8b57", // Verde bosque
+  "#1d4ed8", // Azul fuerte
+  "#6d28d9", // Púrpura
+  "#be123c", // Carmesí
+  "#0e7490", // Cian oscuro
+  "#3730a3", // Índigo
+  "#ca8a04", // Mostaza
 ]
 
 function normalizarClave(texto: string): string {
@@ -129,115 +131,131 @@ export function ChartPieDonutText() {
     return config
   }, [datosCategorias])
 
-  const categoriaPrincipal = datosCategorias[0] ?? null
-  const porcentajePrincipal =
-    categoriaPrincipal && totalAnimales > 0
-      ? Number(((categoriaPrincipal.cantidad / totalAnimales) * 100).toFixed(1))
-      : 0
-
   return (
     <Card className="flex flex-col">
-      <CardHeader className="items-center pb-0">
-        <CardTitle>Bovinos por Categoría</CardTitle>
-        <CardDescription>Distribución del hato activo</CardDescription>
+      <CardHeader className="items-center text-center pb-2">
+        <CardTitle className="text-lg font-bold">Categorías del Hato</CardTitle>
+        <CardDescription>
+          Distribución poblacional actual ({totalAnimales.toLocaleString("es-CO")}{" "}
+          {totalAnimales === 1 ? "animal activo" : "animales activos"})
+        </CardDescription>
       </CardHeader>
-      <CardContent className="flex-1 pb-0">
+
+      <CardContent className="flex-1 pt-2 pb-6">
         {cargando ? (
-          <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+          <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
             Cargando categorías...
           </div>
         ) : errorMsg ? (
-          <div className="flex h-[250px] items-center justify-center px-4 text-center text-sm text-destructive">
+          <div className="flex h-[240px] items-center justify-center px-4 text-center text-sm text-destructive">
             {errorMsg}
           </div>
         ) : datosCategorias.length === 0 ? (
-          <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+          <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
             No hay bovinos activos registrados
           </div>
         ) : (
-          <ChartContainer
-            config={chartConfig}
-            className="mx-auto aspect-square max-h-[250px]"
-          >
-            <PieChart>
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    hideLabel
-                    formatter={(value, _name, item) => {
-                      const cant = Number(value ?? 0)
-                      const punto = item?.payload as PuntoCategoria | undefined
-                      const pct =
-                        totalAnimales > 0
-                          ? ((cant / totalAnimales) * 100).toFixed(1)
-                          : "0"
-                      return `${punto?.categoriaLabel ?? "Categoría"}: ${cant.toLocaleString("es-CO")} (${pct}%)`
-                    }}
-                  />
-                }
-              />
-              <Pie
-                data={datosCategorias}
-                dataKey="cantidad"
-                nameKey="categoriaLabel"
-                innerRadius={60}
-                strokeWidth={5}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-8">
+            {/* Columna Izquierda: Gráfico de Dona */}
+            <div className="w-[210px] h-[210px] shrink-0">
+              <ChartContainer
+                config={chartConfig}
+                className="w-full h-full aspect-square"
               >
-                <Label
-                  content={({ viewBox }) => {
-                    if (viewBox && "cx" in viewBox && "cy" in viewBox) {
-                      return (
-                        <text
-                          x={viewBox.cx}
-                          y={viewBox.cy}
-                          textAnchor="middle"
-                          dominantBaseline="middle"
-                        >
-                          <tspan
-                            x={viewBox.cx}
-                            y={viewBox.cy}
-                            className="fill-foreground text-3xl font-bold"
-                          >
-                            {totalAnimales.toLocaleString("es-CO")}
-                          </tspan>
-                          <tspan
-                            x={viewBox.cx}
-                            y={(viewBox.cy || 0) + 24}
-                            className="fill-muted-foreground"
-                          >
-                            Bovinos
-                          </tspan>
-                        </text>
-                      )
+                <PieChart>
+                  <ChartTooltip
+                    cursor={false}
+                    content={
+                      <ChartTooltipContent
+                        hideLabel
+                        formatter={(value, _name, item) => {
+                          const cant = Number(value ?? 0)
+                          const punto = item?.payload as PuntoCategoria | undefined
+                          const pct =
+                            totalAnimales > 0
+                              ? ((cant / totalAnimales) * 100).toFixed(1)
+                              : "0"
+                          return `${punto?.categoriaLabel ?? "Categoría"}: ${cant.toLocaleString("es-CO")} (${pct}%)`
+                        }}
+                      />
                     }
-                  }}
-                />
-              </Pie>
-            </PieChart>
-          </ChartContainer>
+                  />
+                  <Pie
+                    data={datosCategorias}
+                    dataKey="cantidad"
+                    nameKey="categoriaLabel"
+                    innerRadius={58}
+                    outerRadius={92}
+                    paddingAngle={2}
+                    strokeWidth={0}
+                  >
+                    {datosCategorias.map((entry) => (
+                      <Cell key={entry.categoriaKey} fill={entry.fill} />
+                    ))}
+                    <Label
+                      content={({ viewBox }) => {
+                        if (viewBox && "cx" in viewBox && "cy" in viewBox) {
+                          return (
+                            <text
+                              x={viewBox.cx}
+                              y={viewBox.cy}
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                            >
+                              <tspan
+                                x={viewBox.cx}
+                                y={viewBox.cy}
+                                className="fill-foreground text-2xl font-bold"
+                              >
+                                {totalAnimales.toLocaleString("es-CO")}
+                              </tspan>
+                              <tspan
+                                x={viewBox.cx}
+                                y={(viewBox.cy || 0) + 20}
+                                className="fill-muted-foreground text-xs"
+                              >
+                                Activos
+                              </tspan>
+                            </text>
+                          )
+                        }
+                      }}
+                    />
+                  </Pie>
+                </PieChart>
+              </ChartContainer>
+            </div>
+
+            {/* Columna Derecha: Lista de Categorías con punto de color y cantidad */}
+            <div className="flex flex-col justify-center w-full sm:w-auto min-w-[200px] max-w-[280px]">
+              <span className="text-xs font-semibold text-muted-foreground mb-2.5">
+                Categorías:
+              </span>
+              <ul className="flex flex-col gap-2">
+                {datosCategorias.map((item) => (
+                  <li
+                    key={item.categoriaKey}
+                    className="flex items-center justify-between gap-4 text-sm"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="h-3 w-3 shrink-0 rounded-full"
+                        style={{ backgroundColor: item.fill }}
+                      />
+                      <span className="truncate font-medium text-foreground">
+                        {item.categoriaLabel}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-bold text-foreground">
+                      {item.cantidad.toLocaleString("es-CO")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
         )}
       </CardContent>
-      <CardFooter className="flex-col gap-2 text-sm">
-        <div className="flex items-center gap-2 leading-none font-medium">
-          {categoriaPrincipal ? (
-            <>
-              Mayor grupo: {categoriaPrincipal.categoriaLabel} ({porcentajePrincipal}%)
-              <TrendingUp className="h-4 w-4" />
-            </>
-          ) : (
-            <>
-              Distribución por categoría en public.bovinos
-              <TrendingUp className="h-4 w-4" />
-            </>
-          )}
-        </div>
-        <div className="leading-none text-muted-foreground">
-          {datosCategorias.length > 0
-            ? `${datosCategorias.length} ${datosCategorias.length === 1 ? "categoría registrada" : "categorías registradas"} en animales activos`
-            : "Mostrando total de bovinos activos por categoría"}
-        </div>
-      </CardFooter>
     </Card>
   )
 }
