@@ -47,8 +47,6 @@ interface OrdenoRow {
 interface PuntoLecheArea {
   clave: string
   etiqueta: string
-  manana: number
-  tarde: number
   total: number
 }
 
@@ -56,14 +54,6 @@ const chartConfig = {
   total: {
     label: "Total (L)",
     color: "var(--primary)",
-  },
-  manana: {
-    label: "Mañana (L)",
-    color: "#22c55e",
-  },
-  tarde: {
-    label: "Tarde (L)",
-    color: "#3b82f6",
   },
 } satisfies ChartConfig
 
@@ -190,8 +180,6 @@ export function ChartAreaInteractive({
         mapa.set(dia, {
           clave: dia,
           etiqueta: formatoFechaCorta(dia),
-          manana: 0,
-          tarde: 0,
           total: 0,
         })
       }
@@ -202,13 +190,6 @@ export function ChartAreaInteractive({
         const item = mapa.get(dia)!
         const litros = Number(fila.litros)
         const val = Number.isFinite(litros) ? litros : 0
-        const jornadaNorm = (fila.jornada ?? "").trim().toLowerCase()
-
-        if (jornadaNorm === "mañana" || jornadaNorm === "manana") {
-          item.manana += val
-        } else if (jornadaNorm === "tarde") {
-          item.tarde += val
-        }
         item.total += val
       }
 
@@ -216,8 +197,6 @@ export function ChartAreaInteractive({
         const item = mapa.get(dia)!
         return {
           ...item,
-          manana: Number(item.manana.toFixed(1)),
-          tarde: Number(item.tarde.toFixed(1)),
           total: Number(item.total.toFixed(1)),
         }
       })
@@ -225,48 +204,42 @@ export function ChartAreaInteractive({
 
     if (timeRange === "meses") {
       const mapa = new Map<string, PuntoLecheArea>()
-      const claves: string[] = []
-
-      for (let offset = -11; offset <= 0; offset++) {
-        const dt = new Date(Date.UTC(anioActual, mesActual - 1 + offset, 1))
-        const y = dt.getUTCFullYear()
-        const m = dt.getUTCMonth()
-        const clave = `${y}-${String(m + 1).padStart(2, "0")}`
-        claves.push(clave)
-        mapa.set(clave, {
-          clave,
-          etiqueta: etiquetaMes(y, m),
-          manana: 0,
-          tarde: 0,
-          total: 0,
-        })
-      }
 
       for (const fila of filasOrdeno) {
         const dia = fila.fecha?.slice(0, 10)
         if (!dia || dia.length < 7) continue
         const clave = dia.slice(0, 7)
-        const item = mapa.get(clave)
-        if (!item) continue
 
+        if (!mapa.has(clave)) {
+          const [anioStr, mesStr] = clave.split("-")
+          mapa.set(clave, {
+            clave,
+            etiqueta: etiquetaMes(Number(anioStr), Number(mesStr) - 1),
+            total: 0,
+          })
+        }
+
+        const item = mapa.get(clave)!
         const litros = Number(fila.litros)
         const val = Number.isFinite(litros) ? litros : 0
-        const jornadaNorm = (fila.jornada ?? "").trim().toLowerCase()
-
-        if (jornadaNorm === "mañana" || jornadaNorm === "manana") {
-          item.manana += val
-        } else if (jornadaNorm === "tarde") {
-          item.tarde += val
-        }
         item.total += val
       }
 
-      return claves.map((clave) => {
+      const mesesOrdenados = Array.from(mapa.keys()).sort()
+      if (mesesOrdenados.length === 0) {
+        return [
+          {
+            clave: `${anioActual}-${String(mesActual).padStart(2, "0")}`,
+            etiqueta: etiquetaMes(anioActual, mesActual - 1),
+            total: 0,
+          },
+        ]
+      }
+
+      return mesesOrdenados.map((clave) => {
         const item = mapa.get(clave)!
         return {
           ...item,
-          manana: Number(item.manana.toFixed(1)),
-          tarde: Number(item.tarde.toFixed(1)),
           total: Number(item.total.toFixed(1)),
         }
       })
@@ -281,21 +254,12 @@ export function ChartAreaInteractive({
         mapa.set(anio, {
           clave: anio,
           etiqueta: anio,
-          manana: 0,
-          tarde: 0,
           total: 0,
         })
       }
       const item = mapa.get(anio)!
       const litros = Number(fila.litros)
       const val = Number.isFinite(litros) ? litros : 0
-      const jornadaNorm = (fila.jornada ?? "").trim().toLowerCase()
-
-      if (jornadaNorm === "mañana" || jornadaNorm === "manana") {
-        item.manana += val
-      } else if (jornadaNorm === "tarde") {
-        item.tarde += val
-      }
       item.total += val
     }
 
@@ -305,8 +269,6 @@ export function ChartAreaInteractive({
         {
           clave: String(anioActual),
           etiqueta: String(anioActual),
-          manana: 0,
-          tarde: 0,
           total: 0,
         },
       ]
@@ -316,8 +278,6 @@ export function ChartAreaInteractive({
       const item = mapa.get(anio)!
       return {
         ...item,
-        manana: Number(item.manana.toFixed(1)),
-        tarde: Number(item.tarde.toFixed(1)),
         total: Number(item.total.toFixed(1)),
       }
     })
@@ -325,15 +285,15 @@ export function ChartAreaInteractive({
 
   const descripcionTexto =
     timeRange === "7d"
-      ? `Producción diaria (${filasOrdeno.length} registros · últimos 7 días)`
+      ? `Total producido por día (${filasOrdeno.length} registros · últimos 7 días)`
       : timeRange === "meses"
-        ? `Producción mensual (${filasOrdeno.length} registros · últimos 12 meses)`
-        : `Producción anual (${filasOrdeno.length} registros · todos los años)`
+        ? `Total producido por mes (${filasOrdeno.length} registros · meses con ordeño)`
+        : `Total producido por año (${filasOrdeno.length} registros · todos los años)`
 
   return (
     <Card className="@container/card">
       <CardHeader>
-        <CardTitle>Produccion de Leche</CardTitle>
+        <CardTitle>Producción de Leche</CardTitle>
         <CardDescription>
           <span className="hidden @[540px]/card:block">{descripcionTexto}</span>
           <span className="@[540px]/card:hidden">{descripcionTexto}</span>
@@ -400,27 +360,15 @@ export function ChartAreaInteractive({
           >
             <AreaChart data={filteredData}>
               <defs>
-                <linearGradient id="fillManana" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id="fillTotal" x1="0" y1="0" x2="0" y2="1">
                   <stop
                     offset="5%"
-                    stopColor="var(--color-manana)"
+                    stopColor="var(--color-total)"
                     stopOpacity={0.85}
                   />
                   <stop
                     offset="95%"
-                    stopColor="var(--color-manana)"
-                    stopOpacity={0.1}
-                  />
-                </linearGradient>
-                <linearGradient id="fillTarde" x1="0" y1="0" x2="0" y2="1">
-                  <stop
-                    offset="5%"
-                    stopColor="var(--color-tarde)"
-                    stopOpacity={0.85}
-                  />
-                  <stop
-                    offset="95%"
-                    stopColor="var(--color-tarde)"
+                    stopColor="var(--color-total)"
                     stopOpacity={0.1}
                   />
                 </linearGradient>
@@ -443,33 +391,19 @@ export function ChartAreaInteractive({
                         | undefined
                       return punto?.etiqueta ?? ""
                     }}
-                    formatter={(value, name) => {
+                    formatter={(value) => {
                       const num = Number(value ?? 0)
-                      const etiquetaSerie =
-                        name === "manana"
-                          ? "Mañana"
-                          : name === "tarde"
-                            ? "Tarde"
-                            : "Total"
-                      return `${etiquetaSerie}: ${num.toLocaleString("es-CO")} L`
+                      return `Total: ${num.toLocaleString("es-CO")} L`
                     }}
                     indicator="dot"
                   />
                 }
               />
               <Area
-                dataKey="tarde"
+                dataKey="total"
                 type="natural"
-                fill="url(#fillTarde)"
-                stroke="var(--color-tarde)"
-                stackId="a"
-              />
-              <Area
-                dataKey="manana"
-                type="natural"
-                fill="url(#fillManana)"
-                stroke="var(--color-manana)"
-                stackId="a"
+                fill="url(#fillTotal)"
+                stroke="var(--color-total)"
               />
             </AreaChart>
           </ChartContainer>
