@@ -53,7 +53,7 @@ interface PuntoLecheArea {
 const chartConfig = {
   total: {
     label: "Total (L)",
-    color: "var(--primary)",
+    color: "#22c55e",
   },
 } satisfies ChartConfig
 
