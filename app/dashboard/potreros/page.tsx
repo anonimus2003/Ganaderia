@@ -24,6 +24,7 @@ async function PotrerosContent() {
 
   const [
     { data: historialData, count, error },
+    { data: activasData },
     { data: potrerosRows },
     { data: bovinosRows },
   ] = await Promise.all([
@@ -34,8 +35,13 @@ async function PotrerosContent() {
       .order("id", { ascending: false })
       .range(0, 9),
     supabase
+      .from("historial_ocupacion_potreros")
+      .select("*")
+      .is("fecha_salida", null)
+      .order("fecha_entrada", { ascending: false }),
+    supabase
       .from("potreros")
-      .select("id, nombre, capacidad")
+      .select("id, nombre, estado, tipo_pasto, area_m2")
       .order("nombre", { ascending: true }),
     supabase
       .from("bovinos")
@@ -44,14 +50,15 @@ async function PotrerosContent() {
   ])
 
   const rows = (historialData ?? []) as HistorialOcupacionPotrero[]
+  const activasRows = (activasData ?? []) as HistorialOcupacionPotrero[]
 
   const potreros: PotreroOption[] = (potrerosRows ?? []).map((p) => ({
     id: Number(p.id),
     nombre: String(p.nombre || `Potrero #${p.id}`),
-    capacidad:
-      p.capacidad === null || p.capacidad === undefined
-        ? null
-        : Number(p.capacidad),
+    estado: typeof p.estado === "string" ? p.estado : null,
+    tipo_pasto: typeof p.tipo_pasto === "string" ? p.tipo_pasto : null,
+    area_m2:
+      p.area_m2 === null || p.area_m2 === undefined ? null : Number(p.area_m2),
   }))
 
   const potreroMap = new Map<number, string>(
@@ -138,6 +145,17 @@ async function PotrerosContent() {
     }
   })
 
+  const enrichedActivas: HistorialOcupacionPotrero[] = activasRows.map(
+    (item) => {
+      const bovinoInfo = bovinoMap.get(item.bovino_id)
+      return {
+        ...item,
+        potrero_nombre: potreroMap.get(item.potrero_id) ?? null,
+        bovino_label: bovinoInfo?.label ?? null,
+      }
+    }
+  )
+
   if (error) {
     return (
       <div className="text-sm text-destructive">
@@ -153,6 +171,7 @@ async function PotrerosContent() {
       permissions={permisos}
       potreros={potreros}
       bovinos={bovinos}
+      ocupacionesActivas={enrichedActivas}
       mapSlot={<PotrerosMapClient />}
     />
   )

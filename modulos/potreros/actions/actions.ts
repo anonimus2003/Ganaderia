@@ -16,6 +16,32 @@ import type { HistorialOcupacionPotrero } from "@/modulos/potreros/components/da
 const POTREROS_PATH = "/dashboard/potreros"
 const POTREROS_MODULE: ModuloSistema = "potreros"
 
+const OCUPACION_SELECT_WITH_RELATIONS = `
+  id,
+  potrero_id,
+  bovino_id,
+  fecha_entrada,
+  fecha_salida,
+  registrado_por,
+  aforo,
+  created_at,
+  potreros:potrero_id (
+    id,
+    nombre
+  ),
+  bovinos:bovino_id (
+    id,
+    arete,
+    nombre
+  ),
+  perfiles:registrado_por (
+    id,
+    nombre,
+    apellidos,
+    email
+  )
+`
+
 export interface OcupacionPageResult {
   items: HistorialOcupacionPotrero[]
   totalCount: number
@@ -150,56 +176,93 @@ async function syncPotreroEstadoFromHistorial(
   }
 }
 
+function unwrapRelation<T extends Record<string, unknown>>(
+  rel: unknown
+): T | null {
+  if (!rel) return null
+  if (Array.isArray(rel)) {
+    return (rel[0] as T) ?? null
+  }
+  if (typeof rel === "object") {
+    return rel as T
+  }
+  return null
+}
+
 async function enrichOcupacionRows(
   supabase: Awaited<ReturnType<typeof createClient>>,
   rows: Record<string, unknown>[]
 ): Promise<HistorialOcupacionPotrero[]> {
   if (!rows.length) return []
 
-  const potreroIds = Array.from(
-    new Set(
-      rows
-        .map((r) => Number(r.potrero_id))
-        .filter((id) => Number.isInteger(id) && id > 0)
-    )
-  )
+  const missingPotreroIds = new Set<number>()
+  const missingBovinoIds = new Set<string>()
+  const missingUserIds = new Set<string>()
 
-  const bovinoIds = Array.from(
-    new Set(
-      rows
-        .map((r) => (typeof r.bovino_id === "string" ? r.bovino_id.trim() : ""))
-        .filter(Boolean)
-    )
-  )
+  for (const r of rows) {
+    const potreroId = Number(r.potrero_id)
+    const joinedPotrero = unwrapRelation<{ nombre?: string | null }>(r.potreros)
+    if (
+      Number.isInteger(potreroId) &&
+      potreroId > 0 &&
+      !(typeof joinedPotrero?.nombre === "string" && joinedPotrero.nombre.trim())
+    ) {
+      missingPotreroIds.add(potreroId)
+    }
 
-  const userIds = Array.from(
-    new Set(
-      rows
-        .map((r) =>
-          typeof r.registrado_por === "string" ? r.registrado_por.trim() : ""
-        )
-        .filter(Boolean)
-    )
-  )
+    const bovinoId = typeof r.bovino_id === "string" ? r.bovino_id.trim() : ""
+    const joinedBovino = unwrapRelation<{
+      arete?: string | null
+      nombre?: string | null
+    }>(r.bovinos)
+    if (bovinoId && !joinedBovino) {
+      missingBovinoIds.add(bovinoId)
+    }
+
+    const userId =
+      typeof r.registrado_por === "string" ? r.registrado_por.trim() : ""
+    const joinedPerfil = unwrapRelation<{
+      nombre?: string | null
+      apellidos?: string | null
+      email?: string | null
+    }>(r.perfiles)
+    if (userId && !joinedPerfil) {
+      missingUserIds.add(userId)
+    }
+  }
 
   const potreroMap = new Map<number, string>()
-  if (potreroIds.length > 0) {
-    const { data: potrerosData } = await supabase
+  if (missingPotreroIds.size > 0) {
+    const { data: potrerosData, error: potrerosErr } = await supabase
       .from("potreros")
       .select("id, nombre")
-      .in("id", potreroIds)
+      .in("id", Array.from(missingPotreroIds))
+
+    if (potrerosErr) {
+      console.error("[enrichOcupacionRows:potreros]", potrerosErr.message)
+    }
 
     for (const p of potrerosData ?? []) {
-      potreroMap.set(Number(p.id), String(p.nombre ?? `Potrero #${p.id}`))
+      const nombreLimpio =
+        typeof p.nombre === "string" && p.nombre.trim().length > 0
+          ? p.nombre.trim()
+          : null
+      if (nombreLimpio) {
+        potreroMap.set(Number(p.id), nombreLimpio)
+      }
     }
   }
 
   const bovinoMap = new Map<string, string>()
-  if (bovinoIds.length > 0) {
-    const { data: bovinosData } = await supabase
+  if (missingBovinoIds.size > 0) {
+    const { data: bovinosData, error: bovinosErr } = await supabase
       .from("bovinos")
       .select("id, arete, nombre")
-      .in("id", bovinoIds)
+      .in("id", Array.from(missingBovinoIds))
+
+    if (bovinosErr) {
+      console.error("[enrichOcupacionRows:bovinos]", bovinosErr.message)
+    }
 
     for (const b of bovinosData ?? []) {
       const arete = typeof b.arete === "string" ? b.arete.trim() : ""
@@ -214,11 +277,15 @@ async function enrichOcupacionRows(
   }
 
   const perfilMap = new Map<string, string>()
-  if (userIds.length > 0) {
-    const { data: perfiles } = await supabase
+  if (missingUserIds.size > 0) {
+    const { data: perfiles, error: perfilesErr } = await supabase
       .from("perfiles")
       .select("id, nombre, apellidos, email")
-      .in("id", userIds)
+      .in("id", Array.from(missingUserIds))
+
+    if (perfilesErr) {
+      console.error("[enrichOcupacionRows:perfiles]", perfilesErr.message)
+    }
 
     for (const p of perfiles ?? []) {
       const fullName = [p.nombre, p.apellidos]
@@ -237,6 +304,51 @@ async function enrichOcupacionRows(
         ? r.registrado_por.trim()
         : null
 
+    const joinedPotrero = unwrapRelation<{ nombre?: string | null }>(r.potreros)
+    const potreroNombre =
+      (typeof joinedPotrero?.nombre === "string" &&
+        joinedPotrero.nombre.trim()) ||
+      potreroMap.get(potreroId) ||
+      null
+
+    const joinedBovino = unwrapRelation<{
+      arete?: string | null
+      nombre?: string | null
+    }>(r.bovinos)
+    let bovinoLabel: string | null = null
+    if (joinedBovino) {
+      const arete =
+        typeof joinedBovino.arete === "string" ? joinedBovino.arete.trim() : ""
+      const nombre =
+        typeof joinedBovino.nombre === "string"
+          ? joinedBovino.nombre.trim()
+          : ""
+      bovinoLabel =
+        arete && nombre ? `${arete} — ${nombre}` : arete || nombre || null
+    }
+    if (!bovinoLabel) {
+      bovinoLabel = bovinoMap.get(bovinoId) ?? null
+    }
+
+    const joinedPerfil = unwrapRelation<{
+      nombre?: string | null
+      apellidos?: string | null
+      email?: string | null
+    }>(r.perfiles)
+    let registradorNombre: string | null = null
+    if (joinedPerfil) {
+      const fullName = [joinedPerfil.nombre, joinedPerfil.apellidos]
+        .map((part) => (typeof part === "string" ? part.trim() : ""))
+        .filter(Boolean)
+        .join(" ")
+      registradorNombre =
+        fullName ||
+        (typeof joinedPerfil.email === "string" ? joinedPerfil.email : null)
+    }
+    if (!registradorNombre && registradoPor) {
+      registradorNombre = perfilMap.get(registradoPor) ?? null
+    }
+
     return {
       id: Number(r.id),
       potrero_id: potreroId,
@@ -252,11 +364,9 @@ async function enrichOcupacionRows(
           ? null
           : Number(r.aforo),
       created_at: typeof r.created_at === "string" ? r.created_at : null,
-      potrero_nombre: potreroMap.get(potreroId) ?? null,
-      bovino_label: bovinoMap.get(bovinoId) ?? null,
-      registrado_por_nombre: registradoPor
-        ? perfilMap.get(registradoPor) ?? null
-        : null,
+      potrero_nombre: potreroNombre,
+      bovino_label: bovinoLabel,
+      registrado_por_nombre: registradorNombre,
     }
   })
 }
@@ -296,7 +406,10 @@ export async function fetchCatalogosOcupacionPotreroAction(): Promise<{
   return {
     potreros: (potrerosRes.data ?? []).map((p) => ({
       id: Number(p.id),
-      nombre: String(p.nombre ?? `Potrero #${p.id}`),
+      nombre:
+        typeof p.nombre === "string" && p.nombre.trim().length > 0
+          ? p.nombre.trim()
+          : `Potrero #${p.id}`,
       estado: typeof p.estado === "string" ? p.estado : null,
       tipo_pasto: typeof p.tipo_pasto === "string" ? p.tipo_pasto : null,
       area_m2:
@@ -335,7 +448,7 @@ export async function fetchOcupacionesActivasPotreroAction(): Promise<{
 
   const { data, error } = await supabase
     .from("historial_ocupacion_potreros")
-    .select("*")
+    .select(OCUPACION_SELECT_WITH_RELATIONS)
     .is("fecha_salida", null)
     .order("fecha_entrada", { ascending: false })
     .order("id", { ascending: false })
@@ -389,7 +502,7 @@ export async function fetchOcupacionPotrerosPageAction(params: {
 
   let query = supabase
     .from("historial_ocupacion_potreros")
-    .select("*", { count: "exact" })
+    .select(OCUPACION_SELECT_WITH_RELATIONS, { count: "exact" })
     .order("fecha_entrada", { ascending: false })
     .order("id", { ascending: false })
 
@@ -539,7 +652,7 @@ export async function createOcupacionPotreroAction(
   const { data, error } = await supabase
     .from("historial_ocupacion_potreros")
     .insert(rowsToInsert)
-    .select()
+    .select(OCUPACION_SELECT_WITH_RELATIONS)
 
   if (error) {
     return { data: null, error: error.message }
@@ -676,7 +789,7 @@ export async function updateOcupacionPotreroAction(
       aforo: parsed.data.aforo,
     })
     .eq("id", id)
-    .select()
+    .select(OCUPACION_SELECT_WITH_RELATIONS)
     .single()
 
   if (error || !data) {

@@ -111,7 +111,6 @@ function toDateTimeLocalInput(isoOrDate?: string | null): string {
   if (!isoOrDate) {
     return formatLocalDateTime(new Date())
   }
-  // Si ya viene en formato YYYY-MM-DDTHH:mm o YYYY-MM-DD HH:mm:ss sin zona, preservar hora local
   const trimmed = isoOrDate.trim()
   const matchLocal = trimmed.match(
     /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2})?(?!Z|[+-]\d{2}:?\d{2})/i
@@ -143,12 +142,7 @@ function formatBovinoOptionLabel(b: BovinoOption): string {
 }
 
 function formatPotreroOptionLabel(p: PotreroOption): string {
-  const extras: string[] = []
-  if (p.tipo_pasto?.trim()) extras.push(p.tipo_pasto.trim())
-  if (typeof p.area_m2 === "number" && Number.isFinite(p.area_m2) && p.area_m2 > 0) {
-    extras.push(`${p.area_m2} m²`)
-  }
-  return extras.length > 0 ? `${p.nombre} (${extras.join(" · ")})` : p.nombre
+  return p.nombre?.trim() || "Sin nombre"
 }
 
 interface OcupacionPotreroDrawerProps {
@@ -169,6 +163,10 @@ interface OcupacionPotreroDrawerProps {
   filters: OcupacionPotreroFilterState
   onApplyFilters: (nextFilters: OcupacionPotreroFilterState) => void
   onClearFilters: () => void
+  potreroExternoId?: number | null
+  accionExterna?: "create" | "exit" | null
+  accionSeq?: number
+  onConsumirAccionExterna?: () => void
 }
 
 export function OcupacionPotreroDrawer({
@@ -185,6 +183,8 @@ export function OcupacionPotreroDrawer({
   filters,
   onApplyFilters,
   onClearFilters,
+  potreroExternoId = null,
+  accionSeq = 0,
 }: OcupacionPotreroDrawerProps) {
   const isMobile = useIsMobile()
   const isReadOnly = mode === "view"
@@ -208,7 +208,8 @@ export function OcupacionPotreroDrawer({
     React.useState<OcupacionPotreroFilterState>(filters)
 
   const wasOpenRef = React.useRef(false)
-  const initializedExitSelectionRef = React.useRef(false)
+  const lastAppliedSeqRef = React.useRef<number>(0)
+  const lockedExternalPotreroRef = React.useRef<number | null>(null)
 
   const bovinosById = React.useMemo(() => {
     const map = new Map<string, BovinoOption>()
@@ -217,6 +218,43 @@ export function OcupacionPotreroDrawer({
     }
     return map
   }, [bovinos])
+
+  const potreroNombreById = React.useMemo(() => {
+    const map = new Map<string, string>()
+    for (const p of potreros) {
+      map.set(String(p.id), p.nombre?.trim() || "Sin nombre")
+    }
+    for (const oc of ocupacionesActivas) {
+      const key = String(oc.potrero_id)
+      if (!map.has(key) && oc.potrero_nombre?.trim()) {
+        map.set(key, oc.potrero_nombre.trim())
+      }
+    }
+    if (item?.potrero_id) {
+      const key = String(item.potrero_id)
+      if (!map.has(key)) {
+        map.set(key, item.potrero_nombre?.trim() || "Sin nombre")
+      }
+    }
+    if (potreroExternoId && !map.has(String(potreroExternoId))) {
+      map.set(String(potreroExternoId), `Potrero #${potreroExternoId}`)
+    }
+    return map
+  }, [potreros, ocupacionesActivas, item, potreroExternoId])
+
+  const potreroElegidoDesdeMapa = React.useMemo(() => {
+    if (!potreroExternoId || Number(potreroExternoId) <= 0) return null
+    const idStr = String(potreroExternoId)
+    const match = potreros.find((p) => String(p.id) === idStr)
+    return {
+      id: Number(potreroExternoId),
+      idStr,
+      nombre:
+        match?.nombre?.trim() ||
+        potreroNombreById.get(idStr) ||
+        `Potrero #${potreroExternoId}`,
+    }
+  }, [potreroExternoId, potreros, potreroNombreById])
 
   const animalesEnPotreroSeleccionado = React.useMemo(() => {
     const pNum = Number(potreroId)
@@ -268,38 +306,69 @@ export function OcupacionPotreroDrawer({
         }
       }
 
-      if (potreros.length > 0) {
-        return potreros.map((p) => {
-          const cant = conteoPorPotrero.get(Number(p.id)) ?? 0
-          const baseLabel = formatPotreroOptionLabel(p)
-          return {
-            label: `${baseLabel} — ${cant} ${cant === 1 ? "animal" : "animales"}`,
-            value: String(p.id),
-          }
+      const items =
+        potreros.length > 0
+          ? potreros.map((p) => {
+              const cant = conteoPorPotrero.get(Number(p.id)) ?? 0
+              const baseLabel = formatPotreroOptionLabel(p)
+              return {
+                label: `${baseLabel} — ${cant} ${cant === 1 ? "animal" : "animales"}`,
+                value: String(p.id),
+              }
+            })
+          : Array.from(conteoPorPotrero.entries()).map(([idNum, cant]) => ({
+              label: `${potreroNombreById.get(String(idNum)) ?? "Sin nombre"} — ${cant} ${cant === 1 ? "animal" : "animales"}`,
+              value: String(idNum),
+            }))
+
+      if (
+        potreroId &&
+        !items.some((opt) => opt.value === String(potreroId))
+      ) {
+        const cant = conteoPorPotrero.get(Number(potreroId)) ?? 0
+        const nombre =
+          potreroNombreById.get(String(potreroId)) ?? `Potrero #${potreroId}`
+        items.unshift({
+          label: `${nombre} — ${cant} ${cant === 1 ? "animal" : "animales"}`,
+          value: String(potreroId),
         })
       }
 
-      return Array.from(conteoPorPotrero.entries()).map(([idNum, cant]) => ({
-        label: `Potrero #${idNum} — ${cant} ${cant === 1 ? "animal" : "animales"}`,
-        value: String(idNum),
-      }))
+      return items
     }
 
     const base = potreros.map((p) => ({
       label: formatPotreroOptionLabel(p),
       value: String(p.id),
     }))
-    if (
-      item?.potrero_id &&
-      !base.some((opt) => opt.value === String(item.potrero_id))
-    ) {
-      base.unshift({
-        label: item.potrero_nombre?.trim() || `Potrero #${item.potrero_id}`,
-        value: String(item.potrero_id),
-      })
+
+    const extraIds = [item?.potrero_id, potreroExternoId].filter(
+      (id): id is number =>
+        typeof id === "number" && Number.isFinite(id) && id > 0
+    )
+
+    for (const extraId of extraIds) {
+      if (!base.some((opt) => opt.value === String(extraId))) {
+        base.unshift({
+          label:
+            potreroNombreById.get(String(extraId)) ??
+            item?.potrero_nombre?.trim() ??
+            `Potrero #${extraId}`,
+          value: String(extraId),
+        })
+      }
     }
+
     return base
-  }, [potreros, item, isExit, ocupacionesActivas])
+  }, [
+    potreros,
+    item,
+    potreroExternoId,
+    isExit,
+    ocupacionesActivas,
+    potreroNombreById,
+    potreroId,
+  ])
 
   const bovinoSingleSelectItems = React.useMemo(() => {
     const base = bovinos.map((b) => ({
@@ -352,21 +421,55 @@ export function OcupacionPotreroDrawer({
     []
   )
 
-  // Inicialización única al abrir el drawer (nunca resetea fechas mientras está abierto)
   React.useEffect(() => {
-    const justOpened = open && !wasOpenRef.current
-    wasOpenRef.current = open
-
     if (!open) {
-      initializedExitSelectionRef.current = false
+      wasOpenRef.current = false
+      lockedExternalPotreroRef.current = null
       return
     }
 
-    if (!justOpened) return
+    const externalIdNum =
+      potreroExternoId !== null &&
+      potreroExternoId !== undefined &&
+      Number(potreroExternoId) > 0
+        ? Number(potreroExternoId)
+        : null
 
+    if (externalIdNum && (mode === "create" || mode === "exit")) {
+      if (lastAppliedSeqRef.current === accionSeq && wasOpenRef.current) {
+        return
+      }
+      lastAppliedSeqRef.current = accionSeq
+      lockedExternalPotreroRef.current = externalIdNum
+      setValidationError(null)
+      setBovinoSearch("")
+      setPotreroId(String(externalIdNum))
+
+      if (mode === "create") {
+        setSelectedBovinoIds([])
+        setSingleBovinoId("")
+        setFechaEntrada(toDateTimeLocalInput())
+        setFechaSalida("")
+        setAforo("")
+      } else if (mode === "exit") {
+        setFechaSalida(toDateTimeLocalInput())
+        const idsEnPotrero = ocupacionesActivas
+          .filter(
+            (oc) => Number(oc.potrero_id) === externalIdNum && !oc.fecha_salida
+          )
+          .map((oc) => oc.bovino_id)
+        setSelectedBovinoIds(Array.from(new Set(idsEnPotrero)))
+      }
+      wasOpenRef.current = true
+      return
+    }
+
+    if (wasOpenRef.current) return
+    wasOpenRef.current = true
+
+    lockedExternalPotreroRef.current = null
     setValidationError(null)
     setBovinoSearch("")
-    initializedExitSelectionRef.current = false
 
     if ((mode === "edit" || mode === "view") && item) {
       setPotreroId(String(item.potrero_id))
@@ -409,41 +512,20 @@ export function OcupacionPotreroDrawer({
           : ""
 
       aplicarPotreroExit(chosenId, ocupacionesActivas)
-      if (ocupacionesActivas.length > 0) {
-        initializedExitSelectionRef.current = true
-      }
     } else if (mode === "filter") {
       setDraftFilters(filters)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode])
+  }, [open, mode, potreroExternoId, accionSeq])
 
-  // Sincroniza potrero y animales marcados cuando ocupacionesActivas llega tarde, sin tocar fechaSalida
   React.useEffect(() => {
-    if (!open || mode !== "exit" || initializedExitSelectionRef.current) return
-    if (ocupacionesActivas.length === 0) return
-
-    initializedExitSelectionRef.current = true
-
-    const conteo = new Map<number, number>()
-    for (const oc of ocupacionesActivas) {
-      if (!oc.fecha_salida) {
-        const idNum = Number(oc.potrero_id)
-        conteo.set(idNum, (conteo.get(idNum) ?? 0) + 1)
-      }
-    }
-
-    const potreroConAnimales = potreros.find(
-      (p) => (conteo.get(Number(p.id)) ?? 0) > 0
-    )
-    const chosenId = potreroConAnimales
-      ? String(potreroConAnimales.id)
-      : potreros[0]
-        ? String(potreros[0].id)
-        : ""
-
-    aplicarPotreroExit(chosenId, ocupacionesActivas)
-  }, [open, mode, ocupacionesActivas, potreros, aplicarPotreroExit])
+    if (!open || mode !== "exit" || !lockedExternalPotreroRef.current) return
+    const pNum = lockedExternalPotreroRef.current
+    const idsEnPotrero = ocupacionesActivas
+      .filter((oc) => Number(oc.potrero_id) === pNum && !oc.fecha_salida)
+      .map((oc) => oc.bovino_id)
+    setSelectedBovinoIds(Array.from(new Set(idsEnPotrero)))
+  }, [open, mode, ocupacionesActivas])
 
   function toggleBovinoSelection(id: string) {
     setSelectedBovinoIds((prev) =>
@@ -514,8 +596,12 @@ export function OcupacionPotreroDrawer({
     e.preventDefault()
     setValidationError(null)
 
-    const potreroNum = Number(potreroId)
-    if (!Number.isInteger(potreroNum) || potreroNum <= 0) {
+    const effectivePotreroId =
+      isCreate && potreroElegidoDesdeMapa
+        ? potreroElegidoDesdeMapa.id
+        : Number(potreroId)
+
+    if (!Number.isInteger(effectivePotreroId) || effectivePotreroId <= 0) {
       setValidationError("Debes seleccionar un potrero válido.")
       return
     }
@@ -559,7 +645,7 @@ export function OcupacionPotreroDrawer({
       aforo.trim() === "" ? null : Math.max(0, Number(aforo) || 0)
 
     const payload: OcupacionPotreroPayload = {
-      potrero_id: potreroNum,
+      potrero_id: effectivePotreroId,
       bovino_id: idsFinales[0],
       bovino_ids: idsFinales,
       fecha_entrada: fechaEntrada.trim(),
@@ -677,7 +763,13 @@ export function OcupacionPotreroDrawer({
                           id="filter-ocupacion-potrero"
                           className="w-full"
                         >
-                          <SelectValue placeholder="Todos" />
+                          <SelectValue placeholder="Todos">
+                            {(value: string | null) =>
+                              !value || value === "ALL"
+                                ? "Todos"
+                                : potreroNombreById.get(String(value)) ?? "Todos"
+                            }
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
@@ -781,12 +873,20 @@ export function OcupacionPotreroDrawer({
                       value={potreroId}
                       onValueChange={(value) => {
                         if (value) {
+                          lockedExternalPotreroRef.current = null
                           aplicarPotreroExit(value, ocupacionesActivas)
                         }
                       }}
                     >
                       <SelectTrigger id="exit-potrero-select" className="w-full">
-                        <SelectValue placeholder="Selecciona un potrero" />
+                        <SelectValue placeholder="Selecciona un potrero">
+                          {(value: string | null) =>
+                            value
+                              ? potreroNombreById.get(String(value)) ??
+                                `Potrero #${value}`
+                              : "Selecciona un potrero"
+                          }
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
@@ -817,7 +917,8 @@ export function OcupacionPotreroDrawer({
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Label>
-                        Animales en el potrero ({animalesEnPotreroSeleccionado.length}){" "}
+                        Animales en el potrero (
+                        {animalesEnPotreroSeleccionado.length}){" "}
                         <Badge variant="secondary" className="ml-1">
                           {selectedBovinoIds.length} a sacar
                         </Badge>
@@ -928,27 +1029,52 @@ export function OcupacionPotreroDrawer({
                   <div className="grid grid-cols-2 gap-4">
                     <div className="flex flex-col gap-2">
                       <Label htmlFor="ocupacion-potrero">Potrero *</Label>
-                      <Select
-                        disabled={isReadOnly || isSubmitting}
-                        value={potreroId}
-                        onValueChange={(value) => {
-                          const next = value ?? ""
-                          setPotreroId((prev) => (prev === next ? prev : next))
-                        }}
-                      >
-                        <SelectTrigger id="ocupacion-potrero" className="w-full">
-                          <SelectValue placeholder="Selecciona potrero" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectGroup>
-                            {potreroSelectItems.map((opt) => (
-                              <SelectItem key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </SelectItem>
-                            ))}
-                          </SelectGroup>
-                        </SelectContent>
-                      </Select>
+                      {isCreate && potreroElegidoDesdeMapa ? (
+                        <div
+                          id="ocupacion-potrero"
+                          className="flex h-9 w-full items-center justify-between rounded-md border bg-muted/50 px-3 text-sm font-medium text-foreground"
+                        >
+                          <span className="truncate">
+                            {potreroElegidoDesdeMapa.nombre}
+                          </span>
+                          <Badge
+                            variant="secondary"
+                            className="ml-2 shrink-0 text-[10px]"
+                          >
+                            Mapa
+                          </Badge>
+                        </div>
+                      ) : (
+                        <Select
+                          disabled={isReadOnly || isSubmitting}
+                          value={potreroId}
+                          onValueChange={(value) => {
+                            const next = value ?? ""
+                            lockedExternalPotreroRef.current = null
+                            setPotreroId((prev) => (prev === next ? prev : next))
+                          }}
+                        >
+                          <SelectTrigger id="ocupacion-potrero" className="w-full">
+                            <SelectValue placeholder="Selecciona potrero">
+                              {(value: string | null) =>
+                                value
+                                  ? potreroNombreById.get(String(value)) ??
+                                    "Selecciona potrero"
+                                  : "Selecciona potrero"
+                              }
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              {potreroSelectItems.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      )}
                     </div>
 
                     <div className="flex flex-col gap-2">
@@ -1211,9 +1337,55 @@ export function PotrerosOcupacionView({
   ocupacionesActivas?: HistorialOcupacionPotrero[]
   mapSlot?: React.ReactNode
 }) {
+  const [accionMapa, setAccionMapa] = React.useState<{
+    potreroId: number
+    action: "create" | "exit"
+    seq: number
+  } | null>(null)
+  const [potreroActivoMapaId, setPotreroActivoMapaId] = React.useState<
+    number | null
+  >(null)
+  const [ultimoPotreroMapaId, setUltimoPotreroMapaId] = React.useState<
+    number | null
+  >(null)
+
+  const dispararAccionMapa = React.useCallback(
+    (potreroId: number, action: "create" | "exit") => {
+      const idNum = Number(potreroId)
+      if (!Number.isFinite(idNum) || idNum <= 0) return
+      setUltimoPotreroMapaId(idNum)
+      setPotreroActivoMapaId(idNum)
+      setAccionMapa((prev) => ({
+        potreroId: idNum,
+        action,
+        seq: (prev?.seq ?? 0) + 1,
+      }))
+    },
+    []
+  )
+
+  const limpiarAccionMapa = React.useCallback(() => {
+    setAccionMapa(null)
+    setPotreroActivoMapaId(null)
+  }, [])
+
+  const mapaConAcciones = React.useMemo(() => {
+    if (!React.isValidElement(mapSlot)) return mapSlot
+    return React.cloneElement(
+      mapSlot as React.ReactElement<Record<string, unknown>>,
+      {
+        onMeterAnimales: (potreroId: number) =>
+          dispararAccionMapa(potreroId, "create"),
+        onSacarAnimales: (potreroId: number) =>
+          dispararAccionMapa(potreroId, "exit"),
+        potreroSeleccionadoExternoId: potreroActivoMapaId,
+      }
+    )
+  }, [mapSlot, dispararAccionMapa, potreroActivoMapaId])
+
   return (
     <div className="flex flex-col gap-6">
-      {mapSlot ? <div className="w-full">{mapSlot}</div> : null}
+      {mapaConAcciones ? <div className="w-full">{mapaConAcciones}</div> : null}
       <DataTable
         data={initialData}
         totalCount={initialTotalCount}
@@ -1221,6 +1393,10 @@ export function PotrerosOcupacionView({
         potreros={potreros}
         bovinos={bovinos}
         ocupacionesActivas={ocupacionesActivas}
+        potreroExternoId={accionMapa?.potreroId ?? ultimoPotreroMapaId}
+        accionExterna={accionMapa?.action ?? null}
+        accionSeq={accionMapa?.seq ?? 0}
+        onConsumirAccionExterna={limpiarAccionMapa}
       />
     </div>
   )

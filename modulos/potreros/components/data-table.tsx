@@ -24,8 +24,6 @@ import {
   columnFilteringFeature,
   columnVisibilityFeature,
   createColumnHelper,
-  createFilteredRowModel,
-  createSortedRowModel,
   FlexRender,
   rowSelectionFeature,
   rowSortingFeature,
@@ -138,8 +136,6 @@ const features = tableFeatures({
   columnVisibilityFeature,
   rowSelectionFeature,
   rowSortingFeature,
-  filteredRowModel: createFilteredRowModel(),
-  sortedRowModel: createSortedRowModel(),
 })
 
 const columnHelper = createColumnHelper<typeof features, OcupacionRow>()
@@ -188,9 +184,18 @@ function formatAforo(value?: number | string | null): string {
   }).format(num)
 }
 
-function getPotreroLabel(row: OcupacionRow): string {
-  if (row.potrero_nombre?.trim()) return row.potrero_nombre.trim()
-  return `Potrero #${row.potrero_id}`
+function resolvePotreroLabel(
+  row: OcupacionRow,
+  catalogo: PotreroOption[]
+): string {
+  if (row.potrero_nombre?.trim()) {
+    return row.potrero_nombre.trim()
+  }
+  const match = catalogo.find((p) => Number(p.id) === Number(row.potrero_id))
+  if (match?.nombre?.trim()) {
+    return match.nombre.trim()
+  }
+  return "Sin nombre"
 }
 
 function getBovinoLabel(row: OcupacionRow): string {
@@ -264,6 +269,19 @@ function DraggableRow({ row }: { row: Row<typeof features, OcupacionRow> }) {
   )
 }
 
+export interface DataTableProps {
+  data: OcupacionRow[]
+  totalCount?: number
+  permissions?: PermisosModulo
+  potreros?: PotreroOption[]
+  bovinos?: BovinoOption[]
+  ocupacionesActivas?: HistorialOcupacionPotrero[]
+  potreroExternoId?: number | null
+  accionExterna?: "create" | "exit" | null
+  accionSeq?: number
+  onConsumirAccionExterna?: () => void
+}
+
 export function DataTable({
   data: initialData,
   totalCount: initialTotalCount = 0,
@@ -271,14 +289,11 @@ export function DataTable({
   potreros: initialPotreros = [],
   bovinos: initialBovinos = [],
   ocupacionesActivas: initialOcupacionesActivas = [],
-}: {
-  data: OcupacionRow[]
-  totalCount?: number
-  permissions?: PermisosModulo
-  potreros?: PotreroOption[]
-  bovinos?: BovinoOption[]
-  ocupacionesActivas?: HistorialOcupacionPotrero[]
-}) {
+  potreroExternoId = null,
+  accionExterna = null,
+  accionSeq = 0,
+  onConsumirAccionExterna,
+}: DataTableProps) {
   const canCreate = permissions?.canCreate ?? true
   const canEdit = permissions?.canEdit ?? true
   const canDelete = permissions?.canDelete ?? true
@@ -337,10 +352,18 @@ export function DataTable({
   const prevBovinosKeyRef = React.useRef("")
   const prevActivasKeyRef = React.useRef("")
 
+  const getPotreroLabel = React.useCallback(
+    (row: OcupacionRow) => resolvePotreroLabel(row, potrerosCatalogo),
+    [potrerosCatalogo]
+  )
+
   React.useEffect(() => {
     const next = initialData ?? []
     const nextKey = `${initialTotalCount}|${next
-      .map((r) => `${r.id}:${r.fecha_salida ?? ""}:${r.potrero_id}`)
+      .map(
+        (r) =>
+          `${r.id}:${r.fecha_salida ?? ""}:${r.potrero_id}:${r.potrero_nombre ?? ""}`
+      )
       .join(",")}`
     if (nextKey !== prevInitialDataKeyRef.current) {
       prevInitialDataKeyRef.current = nextKey
@@ -390,6 +413,40 @@ export function DataTable({
       setOcupacionesActivas(next)
     }
   }, [])
+
+  React.useEffect(() => {
+    console.log("[POTRERO_DEBUG] 2. DataTable efecto accionExterna:", {
+      accionExterna,
+      potreroExternoId,
+      accionSeq,
+      canCreate,
+      canEdit,
+    })
+
+    if (!accionExterna || !potreroExternoId) return
+
+    if (accionExterna === "create" && !canCreate) {
+      toast.error("No tienes permiso para registrar ocupación de potreros")
+      onConsumirAccionExterna?.()
+      return
+    }
+    if (accionExterna === "exit" && !canEdit) {
+      toast.error("No tienes permiso para actualizar ocupación de potreros")
+      onConsumirAccionExterna?.()
+      return
+    }
+
+    setDrawerMode(accionExterna)
+    setSelectedItem(null)
+    setDrawerOpen(true)
+  }, [
+    accionExterna,
+    potreroExternoId,
+    accionSeq,
+    canCreate,
+    canEdit,
+    onConsumirAccionExterna,
+  ])
 
   React.useEffect(() => {
     if (!drawerOpen || !drawerMode) return
@@ -506,11 +563,12 @@ export function DataTable({
             toast.error(error ?? "No se pudo registrar la ocupación")
             throw new Error(error ?? "Error al crear")
           }
+          const potreroLabel = getPotreroLabel(inserted)
           const countCreated = createdCount ?? 1
           toast.success(
             countCreated > 1
-              ? `${countCreated} bovinos registrados en ${getPotreroLabel(inserted)}`
-              : `Ocupación en ${getPotreroLabel(inserted)} registrada`
+              ? `${countCreated} bovinos registrados en ${potreroLabel}`
+              : `Ocupación en ${potreroLabel} registrada`
           )
           await Promise.all([
             loadPage(0, pagination.pageSize, filters),
@@ -526,11 +584,13 @@ export function DataTable({
             toast.error(error ?? "No se pudo actualizar la ocupación")
             throw new Error(error ?? "Error al actualizar")
           }
+          const nombreActualizado = getPotreroLabel(updated)
           setData((prev) =>
             prev.map((row) =>
               row.id === existingId
                 ? {
                     ...updated,
+                    potrero_nombre: nombreActualizado,
                     registrado_por_nombre:
                       updated.registrado_por_nombre ??
                       row.registrado_por_nombre,
@@ -548,6 +608,7 @@ export function DataTable({
     [
       canCreate,
       canEdit,
+      getPotreroLabel,
       loadPage,
       pagination.pageSize,
       filters,
@@ -572,7 +633,7 @@ export function DataTable({
 
         const potreroNombre =
           potrerosCatalogo.find((p) => Number(p.id) === values.potrero_id)
-            ?.nombre ?? `Potrero #${values.potrero_id}`
+            ?.nombre ?? "potrero"
 
         toast.success(
           `Salida registrada para ${res.updatedCount} animal(es) de ${potreroNombre}`
@@ -806,7 +867,7 @@ export function DataTable({
           ),
         }),
       ]),
-    [openDrawer, canEdit, canDelete]
+    [openDrawer, canEdit, canDelete, getPotreroLabel]
   )
 
   const sortableId = React.useId()
@@ -914,7 +975,7 @@ export function DataTable({
     toast.success(
       `Exportados ${rowsToExport.length} registro(s) a Excel (${selectedRows.length > 0 ? "seleccionados" : "página actual"})`
     )
-  }, [table, data])
+  }, [table, data, getPotreroLabel])
 
   return (
     <>
@@ -1048,8 +1109,8 @@ export function DataTable({
                         className="h-24 text-center"
                       >
                         {isLoadingPage
-                          ? "Cargando historial de ocupación..."
-                          : "No hay registros de ocupación de potreros."}
+                          ? "Cargando registros..."
+                          : "No hay registros de ocupación."}
                       </TableCell>
                     </TableRow>
                   )}
@@ -1058,32 +1119,31 @@ export function DataTable({
             </DndContext>
           </div>
 
-          <div className="flex items-center justify-between px-4">
+          <div className="flex items-center justify-between px-2">
             <div className="hidden flex-1 text-sm text-muted-foreground lg:flex">
-              {table.getFilteredSelectedRowModel().rows.length} de {totalCount}{" "}
-              registro(s) en total.
+              {table.getSelectedRowModel().rows.length} de {totalCount}{" "}
+              registro(s) seleccionado(s).
             </div>
-            <div className="flex w-full items-center gap-8 lg:w-fit">
+
+            <div className="flex w-full items-center justify-between gap-8 lg:w-fit">
               <div className="hidden items-center gap-2 lg:flex">
-                <Label htmlFor="rows-per-page" className="text-sm font-medium">
+                <Label
+                  htmlFor="rows-per-page-ocupacion"
+                  className="text-sm font-medium"
+                >
                   Filas por página
                 </Label>
                 <Select
                   value={`${pagination.pageSize}`}
                   onValueChange={(value) => {
-                    const nextSize = Number(value)
-                    if (!Number.isFinite(nextSize) || nextSize <= 0) return
-                    setPagination((prev) => ({
-                      ...prev,
-                      pageSize: nextSize,
-                      pageIndex: 0,
-                    }))
+                    const nextSize = Number(value) || 10
+                    setPagination({ pageIndex: 0, pageSize: nextSize })
                   }}
                 >
                   <SelectTrigger
                     size="sm"
                     className="w-20"
-                    id="rows-per-page"
+                    id="rows-per-page-ocupacion"
                   >
                     <SelectValue placeholder={pagination.pageSize} />
                   </SelectTrigger>
@@ -1098,9 +1158,11 @@ export function DataTable({
                   </SelectContent>
                 </Select>
               </div>
+
               <div className="flex w-fit items-center justify-center text-sm font-medium">
                 Página {pagination.pageIndex + 1} de {pageCount}
               </div>
+
               <div className="ml-auto flex items-center gap-2 lg:ml-0">
                 <Button
                   variant="outline"
@@ -1110,7 +1172,7 @@ export function DataTable({
                   }
                   disabled={!canPreviousPage}
                 >
-                  <span className="sr-only">Ir a la primera página</span>
+                  <span className="sr-only">Primera página</span>
                   <ChevronsLeftIcon />
                 </Button>
                 <Button
@@ -1125,7 +1187,7 @@ export function DataTable({
                   }
                   disabled={!canPreviousPage}
                 >
-                  <span className="sr-only">Ir a la página anterior</span>
+                  <span className="sr-only">Página anterior</span>
                   <ChevronLeftIcon />
                 </Button>
                 <Button
@@ -1140,7 +1202,7 @@ export function DataTable({
                   }
                   disabled={!canNextPage}
                 >
-                  <span className="sr-only">Ir a la página siguiente</span>
+                  <span className="sr-only">Página siguiente</span>
                   <ChevronRightIcon />
                 </Button>
                 <Button
@@ -1155,7 +1217,7 @@ export function DataTable({
                   }
                   disabled={!canNextPage}
                 >
-                  <span className="sr-only">Ir a la última página</span>
+                  <span className="sr-only">Última página</span>
                   <ChevronsRightIcon />
                 </Button>
               </div>
@@ -1171,6 +1233,7 @@ export function DataTable({
           if (!nextOpen) {
             setDrawerMode(null)
             setSelectedItem(null)
+            onConsumirAccionExterna?.()
           }
         }}
         mode={drawerMode}
@@ -1184,20 +1247,24 @@ export function DataTable({
         filters={filters}
         onApplyFilters={handleApplyFilters}
         onClearFilters={handleClearFilters}
+        potreroExternoId={potreroExternoId}
+        accionExterna={accionExterna}
+        accionSeq={accionSeq}
+        onConsumirAccionExterna={onConsumirAccionExterna}
       />
 
       <AlertDialog
-        open={!!itemToDelete}
-        onOpenChange={(open) => {
-          if (!open && !isDeleting) setItemToDelete(null)
+        open={Boolean(itemToDelete)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !isDeleting) setItemToDelete(null)
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar registro de ocupación?</AlertDialogTitle>
+            <AlertDialogTitle>Eliminar registro de ocupación</AlertDialogTitle>
             <AlertDialogDescription>
-              Esta acción eliminará el registro #{itemToDelete?.id} del
-              historial de ocupación de potreros. No se puede deshacer.
+              ¿Seguro que deseas eliminar el registro #{itemToDelete?.id}? Esta
+              acción no se puede deshacer.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1205,9 +1272,8 @@ export function DataTable({
               Cancelar
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={confirmDeleteOcupacion}
               disabled={isDeleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => void confirmDeleteOcupacion()}
             >
               {isDeleting ? "Eliminando..." : "Eliminar"}
             </AlertDialogAction>

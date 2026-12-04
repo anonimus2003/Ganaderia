@@ -5,6 +5,7 @@ import { TrendingUp } from "lucide-react"
 import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts"
 import { createClient } from "@/lib/client"
 
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -19,8 +20,14 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/components/ui/chart"
-
-export const description = "Milk production grouped by pasture occupied on milking date"
+import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 
 interface OrdenoRow {
   id: string
@@ -51,22 +58,29 @@ interface LechePorPotreroItem {
   potreroNombre: string
   litrosTotales: number
   promedioPorOrdeno: number
-  concentradoKg: number
   registrosOrdeno: number
   bovinosUnicos: number
-  ultimoDia: string
 }
 
+interface SeriePotreroItem {
+  periodo: string
+  litros: number
+  ordenos: number
+  bovinos: number
+}
+
+type VistaModo = "top5" | "bottom5" | "detalle"
+type AgrupacionDetalle = "dia" | "mes"
+
 const chartConfig = {
-  litrosTotales: {
+  litros: {
     label: "Litros de leche",
     color: "var(--chart-2)",
   },
 } satisfies ChartConfig
 
 function extraerFechaDia(fechaStr: string | null | undefined): string {
-  if (!fechaStr) return ""
-  return fechaStr.slice(0, 10)
+  return fechaStr ? fechaStr.slice(0, 10) : ""
 }
 
 function parsearTimestampBogota(fechaStr: string): number {
@@ -78,21 +92,15 @@ function parsearTimestampBogota(fechaStr: string): number {
 }
 
 function momentoEstimadoOrdenoMs(fila: OrdenoRow, fechaDia: string): number {
-  const horaPorJornada =
+  const hora =
     fila.jornada === "Mañana"
       ? "06:00:00"
       : fila.jornada === "Tarde"
         ? "15:00:00"
         : "12:00:00"
-
-  const estimado = new Date(`${fechaDia}T${horaPorJornada}-05:00`).getTime()
+  const estimado = new Date(`${fechaDia}T${hora}-05:00`).getTime()
   if (!Number.isNaN(estimado)) return estimado
-
-  if (fila.created_at) {
-    const creado = parsearTimestampBogota(fila.created_at)
-    if (!Number.isNaN(creado)) return creado
-  }
-  return Number.NaN
+  return fila.created_at ? parsearTimestampBogota(fila.created_at) : Number.NaN
 }
 
 function resolverPotreroEnFecha(
@@ -104,23 +112,22 @@ function resolverPotreroEnFecha(
   const lista = ocupacionesPorBovino.get(fila.bovino_id) ?? []
   const momentoRef = momentoEstimadoOrdenoMs(fila, fechaOrdenoDia)
 
-  // Ordenar de más reciente a más antigua por fecha_entrada
   const ordenadas = [...lista].sort(
-    (a, b) => parsearTimestampBogota(b.fecha_entrada) - parsearTimestampBogota(a.fecha_entrada)
+    (a, b) =>
+      parsearTimestampBogota(b.fecha_entrada) -
+      parsearTimestampBogota(a.fecha_entrada)
   )
 
-  const coincidenciaExacta = !Number.isNaN(momentoRef)
-    ? ordenadas.find((oc) => {
-        const entrada = parsearTimestampBogota(oc.fecha_entrada)
-        if (Number.isNaN(entrada) || entrada > momentoRef) return false
-        if (!oc.fecha_salida) return true
-        const salida = parsearTimestampBogota(oc.fecha_salida)
-        return Number.isNaN(salida) || salida >= momentoRef
-      })
-    : undefined
-
-  const coincidenciaDia =
-    coincidenciaExacta ??
+  const match =
+    (!Number.isNaN(momentoRef)
+      ? ordenadas.find((oc) => {
+          const entrada = parsearTimestampBogota(oc.fecha_entrada)
+          if (Number.isNaN(entrada) || entrada > momentoRef) return false
+          if (!oc.fecha_salida) return true
+          const salida = parsearTimestampBogota(oc.fecha_salida)
+          return Number.isNaN(salida) || salida >= momentoRef
+        })
+      : undefined) ??
     ordenadas.find((oc) => {
       const entradaDia = extraerFechaDia(oc.fecha_entrada)
       const salidaDia = oc.fecha_salida
@@ -129,16 +136,15 @@ function resolverPotreroEnFecha(
       return entradaDia <= fechaOrdenoDia && salidaDia >= fechaOrdenoDia
     })
 
-  if (!coincidenciaDia) {
-    return {
-      key: "sin_potrero",
-      nombre: "Sin potrero asignado",
-    }
+  if (!match) {
+    return { key: "sin_potrero", nombre: "Sin potrero asignado" }
   }
 
-  const pKey = String(coincidenciaDia.potrero_id)
-  const pNombre = nombresPotreros.get(pKey) ?? `Potrero ${pKey}`
-  return { key: pKey, nombre: pNombre }
+  const pKey = String(match.potrero_id)
+  return {
+    key: pKey,
+    nombre: nombresPotreros.get(pKey) ?? `Potrero ${pKey}`,
+  }
 }
 
 async function fetchAllRows<T>(
@@ -158,9 +164,7 @@ async function fetchAllRows<T>(
       .order(orderBy, { ascending: true })
       .range(from, from + pageSize - 1)
 
-    if (error) {
-      return { rows: all, errorMsg: error.message }
-    }
+    if (error) return { rows: all, errorMsg: error.message }
 
     const batch = (data ?? []) as T[]
     all.push(...batch)
@@ -173,16 +177,27 @@ async function fetchAllRows<T>(
 
 export function ChartBarLabelCustom() {
   const supabase = React.useMemo(() => createClient(), [])
-  const [datosPotreros, setDatosPotreros] = React.useState<LechePorPotreroItem[]>([])
+
+  const [ordenos, setOrdenos] = React.useState<OrdenoRow[]>([])
+  const [ocupaciones, setOcupaciones] = React.useState<OcupacionPotreroRow[]>([])
+  const [nombresPotreros, setNombresPotreros] = React.useState<
+    Map<string, string>
+  >(() => new Map())
+
+  const [vista, setVista] = React.useState<VistaModo>("top5")
+  const [agrupacion, setAgrupacion] = React.useState<AgrupacionDetalle>("dia")
+  const [potreroId, setPotreroId] = React.useState<string>("")
+  const [fechaDesde, setFechaDesde] = React.useState<string>("")
+  const [fechaHasta, setFechaHasta] = React.useState<string>("")
+
   const [cargando, setCargando] = React.useState(true)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
 
   React.useEffect(() => {
     let activo = true
 
-    async function cargarLechePorPotrero() {
+    async function cargar() {
       setCargando(true)
-
       const [resOrdeno, resOcupacion, resPotreros] = await Promise.all([
         fetchAllRows<OrdenoRow>(
           supabase,
@@ -206,120 +221,302 @@ export function ChartBarLabelCustom() {
         resOcupacion.errorMsg ??
         resPotreros.error?.message ??
         null
+
       if (err) {
         setErrorMsg(err)
-        setDatosPotreros([])
         setCargando(false)
         return
       }
 
-      const nombresPotreros = new Map<string, string>()
+      const mapa = new Map<string, string>()
       for (const raw of (resPotreros.data ?? []) as PotreroRow[]) {
         const idStr = String(raw.id)
         const etiqueta =
           (typeof raw.nombre === "string" && raw.nombre.trim()) ||
           (typeof raw.codigo === "string" && raw.codigo.trim()) ||
           `Potrero ${idStr}`
-        nombresPotreros.set(idStr, etiqueta)
+        mapa.set(idStr, etiqueta)
       }
 
-      const ocupacionesPorBovino = new Map<string, OcupacionPotreroRow[]>()
-      for (const oc of resOcupacion.rows) {
-        const list = ocupacionesPorBovino.get(oc.bovino_id) ?? []
-        list.push(oc)
-        ocupacionesPorBovino.set(oc.bovino_id, list)
-      }
-
-      const acumulado = new Map<
-        string,
-        {
-          potreroNombre: string
-          litrosTotales: number
-          concentradoKg: number
-          registrosOrdeno: number
-          bovinos: Set<string>
-          ultimoDia: string
-        }
-      >()
-
-      for (const fila of resOrdeno.rows) {
-        const litros = Number(fila.litros)
-        const fechaDia = extraerFechaDia(fila.fecha)
-        if (!Number.isFinite(litros) || litros <= 0 || !fechaDia) continue
-
-        const concentradoRaw = Number(fila.concentrado_kg)
-        const concentrado =
-          Number.isFinite(concentradoRaw) && concentradoRaw > 0 ? concentradoRaw : 0
-
-        const potrero = resolverPotreroEnFecha(
-          fila,
-          fechaDia,
-          ocupacionesPorBovino,
-          nombresPotreros
-        )
-
-        const actual = acumulado.get(potrero.key) ?? {
-          potreroNombre: potrero.nombre,
-          litrosTotales: 0,
-          concentradoKg: 0,
-          registrosOrdeno: 0,
-          bovinos: new Set<string>(),
-          ultimoDia: fechaDia,
-        }
-
-        actual.litrosTotales += litros
-        actual.concentradoKg += concentrado
-        actual.registrosOrdeno += 1
-        actual.bovinos.add(fila.bovino_id)
-        if (fechaDia > actual.ultimoDia) {
-          actual.ultimoDia = fechaDia
-        }
-
-        acumulado.set(potrero.key, actual)
-      }
-
-      const items: LechePorPotreroItem[] = Array.from(acumulado.entries())
-        .map(([potreroKey, val]) => ({
-          potreroKey,
-          potreroNombre: val.potreroNombre,
-          litrosTotales: Number(val.litrosTotales.toFixed(1)),
-          promedioPorOrdeno:
-            val.registrosOrdeno > 0
-              ? Number((val.litrosTotales / val.registrosOrdeno).toFixed(1))
-              : 0,
-          concentradoKg: Number(val.concentradoKg.toFixed(1)),
-          registrosOrdeno: val.registrosOrdeno,
-          bovinosUnicos: val.bovinos.size,
-          ultimoDia: val.ultimoDia,
-        }))
-        .sort((a, b) => b.litrosTotales - a.litrosTotales)
-
-      setDatosPotreros(items)
+      setOrdenos(resOrdeno.rows)
+      setOcupaciones(resOcupacion.rows)
+      setNombresPotreros(mapa)
       setErrorMsg(null)
       setCargando(false)
     }
 
-    void cargarLechePorPotrero()
+    void cargar()
     return () => {
       activo = false
     }
   }, [supabase])
 
-  const potreroLider = datosPotreros[0] ?? null
-  const totalGeneralLitros = React.useMemo(() => {
-    return Number(
-      datosPotreros.reduce((acc, item) => acc + item.litrosTotales, 0).toFixed(1)
+  const ocupacionesPorBovino = React.useMemo(() => {
+    const map = new Map<string, OcupacionPotreroRow[]>()
+    for (const oc of ocupaciones) {
+      const list = map.get(oc.bovino_id) ?? []
+      list.push(oc)
+      map.set(oc.bovino_id, list)
+    }
+    return map
+  }, [ocupaciones])
+
+  const { rankingDesc, rankingAsc, detalleSeriesPorPotrero } = React.useMemo(() => {
+    const acumulado = new Map<
+      string,
+      {
+        potreroNombre: string
+        litrosTotales: number
+        registrosOrdeno: number
+        bovinos: Set<string>
+      }
+    >()
+
+    const porPotreroPeriodo = new Map<
+      string,
+      Map<string, { litros: number; ordenos: number; bovinos: Set<string> }>
+    >()
+
+    for (const fila of ordenos) {
+      const litros = Number(fila.litros)
+      const fechaDia = extraerFechaDia(fila.fecha)
+      if (!Number.isFinite(litros) || litros <= 0 || !fechaDia) continue
+      if (fechaDesde && fechaDia < fechaDesde) continue
+      if (fechaHasta && fechaDia > fechaHasta) continue
+
+      const potrero = resolverPotreroEnFecha(
+        fila,
+        fechaDia,
+        ocupacionesPorBovino,
+        nombresPotreros
+      )
+
+      const actual = acumulado.get(potrero.key) ?? {
+        potreroNombre: potrero.nombre,
+        litrosTotales: 0,
+        registrosOrdeno: 0,
+        bovinos: new Set<string>(),
+      }
+      actual.litrosTotales += litros
+      actual.registrosOrdeno += 1
+      actual.bovinos.add(fila.bovino_id)
+      acumulado.set(potrero.key, actual)
+
+      const clavePeriodo =
+        agrupacion === "mes" ? fechaDia.slice(0, 7) : fechaDia
+      let mapaPeriodos = porPotreroPeriodo.get(potrero.key)
+      if (!mapaPeriodos) {
+        mapaPeriodos = new Map()
+        porPotreroPeriodo.set(potrero.key, mapaPeriodos)
+      }
+      const pEntry = mapaPeriodos.get(clavePeriodo) ?? {
+        litros: 0,
+        ordenos: 0,
+        bovinos: new Set<string>(),
+      }
+      pEntry.litros += litros
+      pEntry.ordenos += 1
+      pEntry.bovinos.add(fila.bovino_id)
+      mapaPeriodos.set(clavePeriodo, pEntry)
+    }
+
+    const items: LechePorPotreroItem[] = Array.from(acumulado.entries()).map(
+      ([potreroKey, val]) => ({
+        potreroKey,
+        potreroNombre: val.potreroNombre,
+        litrosTotales: Number(val.litrosTotales.toFixed(1)),
+        promedioPorOrdeno:
+          val.registrosOrdeno > 0
+            ? Number((val.litrosTotales / val.registrosOrdeno).toFixed(1))
+            : 0,
+        registrosOrdeno: val.registrosOrdeno,
+        bovinosUnicos: val.bovinos.size,
+      })
     )
-  }, [datosPotreros])
+
+    const desc = [...items].sort((a, b) => b.litrosTotales - a.litrosTotales)
+    const asc = items
+      .filter((i) => i.potreroKey !== "sin_potrero")
+      .sort((a, b) => a.litrosTotales - b.litrosTotales)
+
+    return {
+      rankingDesc: desc,
+      rankingAsc: asc,
+      detalleSeriesPorPotrero: porPotreroPeriodo,
+    }
+  }, [ordenos, ocupacionesPorBovino, nombresPotreros, fechaDesde, fechaHasta, agrupacion])
+
+  React.useEffect(() => {
+    if (rankingDesc.length === 0) return
+    if (!rankingDesc.some((p) => p.potreroKey === potreroId)) {
+      const inicial =
+        rankingDesc.find((p) => p.potreroKey !== "sin_potrero") ??
+        rankingDesc[0]
+      setPotreroId(inicial.potreroKey)
+    }
+  }, [rankingDesc, potreroId])
+
+  const serieDetalle = React.useMemo<SeriePotreroItem[]>(() => {
+    const mapa = detalleSeriesPorPotrero.get(potreroId)
+    if (!mapa) return []
+    return Array.from(mapa.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([periodo, val]) => ({
+        periodo,
+        litros: Number(val.litros.toFixed(1)),
+        ordenos: val.ordenos,
+        bovinos: val.bovinos.size,
+      }))
+  }, [detalleSeriesPorPotrero, potreroId])
+
+  const potreroElegido = rankingDesc.find((p) => p.potreroKey === potreroId)
+
+  const chartData = React.useMemo(() => {
+    if (vista === "top5") {
+      return rankingDesc.slice(0, 5).map((p) => ({
+        key: p.potreroKey,
+        etiqueta: p.potreroNombre,
+        litros: p.litrosTotales,
+        detalle: `Prom: ${p.promedioPorOrdeno} L/ordeño · ${p.bovinosUnicos} bovinos`,
+      }))
+    }
+    if (vista === "bottom5") {
+      return rankingAsc.slice(0, 5).map((p) => ({
+        key: p.potreroKey,
+        etiqueta: p.potreroNombre,
+        litros: p.litrosTotales,
+        detalle: `Prom: ${p.promedioPorOrdeno} L/ordeño · ${p.bovinosUnicos} bovinos`,
+      }))
+    }
+    return serieDetalle.map((s) => ({
+      key: s.periodo,
+      etiqueta: s.periodo,
+      litros: s.litros,
+      detalle: `${s.ordenos} ordeños · ${s.bovinos} bovinos`,
+    }))
+  }, [vista, rankingDesc, rankingAsc, serieDetalle])
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Producción de Leche por Potrero</CardTitle>
-        <CardDescription>
-          Litros producidos según el potrero que ocupaba cada bovino en la fecha y jornada de ordeño
-        </CardDescription>
+      <CardHeader className="gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle>Producción de Leche por Potrero</CardTitle>
+            <CardDescription>
+              {vista === "top5"
+                ? "Top 5 potreros con mayor producción de leche (clic en una barra para ver su historial)"
+                : vista === "bottom5"
+                  ? "Top 5 potreros con menor producción de leche"
+                  : `Historial de ${potreroElegido?.potreroNombre ?? "potrero"} agrupado por ${agrupacion === "dia" ? "día" : "mes"}`}
+            </CardDescription>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant={vista === "top5" ? "default" : "outline"}
+              className="h-8 text-xs"
+              onClick={() => setVista("top5")}
+            >
+              Top 5 más
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={vista === "bottom5" ? "default" : "outline"}
+              className="h-8 text-xs"
+              onClick={() => setVista("bottom5")}
+            >
+              Top 5 menos
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={vista === "detalle" ? "default" : "outline"}
+              className="h-8 text-xs"
+              onClick={() => setVista("detalle")}
+            >
+              Por potrero
+            </Button>
+          </div>
+        </div>
+
+        {/* Barra compacta de filtros */}
+        <div className="flex flex-wrap items-center gap-2">
+          {vista === "detalle" && (
+            <>
+              <Select
+                value={potreroId}
+                onValueChange={(val) => {
+                  if (val) setPotreroId(val)
+                }}
+              >
+                <SelectTrigger className="h-8 w-48 text-xs">
+                  <SelectValue placeholder="Elegir potrero">
+                    {(value: string | null) =>
+                      rankingDesc.find((p) => p.potreroKey === value)
+                        ?.potreroNombre ?? "Elegir potrero"
+                    }
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {rankingDesc.map((p) => (
+                    <SelectItem key={p.potreroKey} value={p.potreroKey}>
+                      {p.potreroNombre} ({p.litrosTotales} L)
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={agrupacion}
+                onValueChange={(val) => {
+                  if (val === "dia" || val === "mes") setAgrupacion(val)
+                }}
+              >
+                <SelectTrigger className="h-8 w-28 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="dia">Por día</SelectItem>
+                  <SelectItem value="mes">Por mes</SelectItem>
+                </SelectContent>
+              </Select>
+            </>
+          )}
+
+          <Input
+            type="date"
+            aria-label="Desde"
+            value={fechaDesde}
+            onChange={(e) => setFechaDesde(e.target.value)}
+            className="h-8 w-36 text-xs"
+          />
+          <Input
+            type="date"
+            aria-label="Hasta"
+            value={fechaHasta}
+            onChange={(e) => setFechaHasta(e.target.value)}
+            className="h-8 w-36 text-xs"
+          />
+          {(fechaDesde || fechaHasta) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-8 px-2 text-xs"
+              onClick={() => {
+                setFechaDesde("")
+                setFechaHasta("")
+              }}
+            >
+              Limpiar fechas
+            </Button>
+          )}
+        </div>
       </CardHeader>
+
       <CardContent>
         {cargando ? (
           <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
@@ -329,24 +526,20 @@ export function ChartBarLabelCustom() {
           <div className="flex h-[240px] items-center justify-center px-4 text-center text-sm text-destructive">
             {errorMsg}
           </div>
-        ) : datosPotreros.length === 0 ? (
+        ) : chartData.length === 0 ? (
           <div className="flex h-[240px] items-center justify-center text-sm text-muted-foreground">
-            No hay registros de ordeño para asociar a potreros
+            No hay registros de ordeño para los filtros seleccionados
           </div>
         ) : (
-          <ChartContainer config={chartConfig}>
+          <ChartContainer config={chartConfig} className="h-[260px] w-full">
             <BarChart
               accessibilityLayer
-              data={datosPotreros}
-              margin={{
-                top: 24,
-                right: 8,
-                left: 8,
-              }}
+              data={chartData}
+              margin={{ top: 24, right: 8, left: 8 }}
             >
               <CartesianGrid vertical={false} />
               <XAxis
-                dataKey="potreroNombre"
+                dataKey="etiqueta"
                 tickLine={false}
                 tickMargin={10}
                 axisLine={false}
@@ -358,17 +551,28 @@ export function ChartBarLabelCustom() {
                   <ChartTooltipContent
                     hideLabel
                     formatter={(value, _name, item) => {
-                      const payload = item?.payload as LechePorPotreroItem | undefined
-                      const litros = Number(value ?? 0)
-                      return `${litros.toLocaleString("es-CO")} L · Prom: ${payload?.promedioPorOrdeno ?? 0} L/ordeño · ${payload?.concentradoKg ?? 0} kg conc. · ${payload?.bovinosUnicos ?? 0} bovinos (últ. día: ${payload?.ultimoDia ?? "-"})`
+                      const payload = item?.payload as
+                        | { litros: number; detalle: string }
+                        | undefined
+                      return `${Number(value ?? 0).toLocaleString("es-CO")} L · ${payload?.detalle ?? ""}`
                     }}
                   />
                 }
               />
               <Bar
-                dataKey="litrosTotales"
-                fill="var(--color-litrosTotales)"
+                dataKey="litros"
+                fill="var(--color-litros)"
                 radius={8}
+                className={vista !== "detalle" ? "cursor-pointer" : undefined}
+                onClick={(data) => {
+                  if (vista === "detalle") return
+                  const key = (data?.payload as { key?: string } | undefined)
+                    ?.key
+                  if (key) {
+                    setPotreroId(key)
+                    setVista("detalle")
+                  }
+                }}
               >
                 <LabelList
                   position="top"
@@ -382,23 +586,25 @@ export function ChartBarLabelCustom() {
           </ChartContainer>
         )}
       </CardContent>
-      <CardFooter className="flex-col items-start gap-2 text-sm">
-        <div className="flex gap-2 leading-none font-medium">
-          {potreroLider ? (
-            <>
-              Mayor producción: {potreroLider.potreroNombre} ({potreroLider.litrosTotales.toLocaleString("es-CO")} L · {potreroLider.promedioPorOrdeno} L/ordeño)
-              <TrendingUp className="h-4 w-4" />
-            </>
-          ) : (
-            <>
-              Total acumulado: {totalGeneralLitros.toLocaleString("es-CO")} L
-              <TrendingUp className="h-4 w-4" />
-            </>
-          )}
-        </div>
-        <div className="leading-none text-muted-foreground">
-          Total cruces: {totalGeneralLitros.toLocaleString("es-CO")} L desde ordeño + historial_ocupacion_potreros
-        </div>
+
+      <CardFooter className="flex-col items-start gap-1 text-sm">
+        {vista === "detalle" && potreroElegido ? (
+          <div className="flex items-center gap-2 font-medium">
+            {potreroElegido.potreroNombre}:{" "}
+            {potreroElegido.litrosTotales.toLocaleString("es-CO")} L totales (
+            {potreroElegido.promedioPorOrdeno} L/ordeño ·{" "}
+            {potreroElegido.bovinosUnicos} bovinos)
+            <TrendingUp className="h-4 w-4" />
+          </div>
+        ) : rankingDesc[0] ? (
+          <div className="flex items-center gap-2 font-medium">
+            Mayor producción: {rankingDesc[0].potreroNombre} (
+            {rankingDesc[0].litrosTotales.toLocaleString("es-CO")} L) · Menor:{" "}
+            {rankingAsc[0]?.potreroNombre ?? "-"} (
+            {rankingAsc[0]?.litrosTotales.toLocaleString("es-CO") ?? 0} L)
+            <TrendingUp className="h-4 w-4" />
+          </div>
+        ) : null}
       </CardFooter>
     </Card>
   )
