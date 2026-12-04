@@ -2,7 +2,15 @@
 
 import * as React from "react"
 import { TrendingUp } from "lucide-react"
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis, YAxis } from "recharts"
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  LabelList,
+  XAxis,
+  YAxis,
+} from "recharts"
 import { createClient } from "@/lib/client"
 
 import { Button } from "@/components/ui/button"
@@ -72,10 +80,34 @@ interface SeriePotreroItem {
 type VistaModo = "top5" | "bottom5" | "detalle"
 type AgrupacionDetalle = "dia" | "mes"
 
+const PALETA_TOP5 = [
+  "#059669", // emerald-600
+  "#10b981", // emerald-500
+  "#14b8a6", // teal-500
+  "#06b6d4", // cyan-500
+  "#0ea5e9", // sky-500
+]
+
+const PALETA_BOTTOM5 = [
+  "#ea580c", // orange-600
+  "#f97316", // orange-500
+  "#f59e0b", // amber-500
+  "#eab308", // yellow-500
+  "#84cc16", // lime-500
+]
+
+const PALETA_DETALLE = [
+  "#2563eb", // blue-600
+  "#3b82f6", // blue-500
+  "#0ea5e9", // sky-500
+  "#06b6d4", // cyan-500
+  "#10b981", // emerald-500
+]
+
 const chartConfig = {
   litros: {
     label: "Litros de leche",
-    color: "var(--chart-2)",
+    color: "#10b981",
   },
 } satisfies ChartConfig
 
@@ -173,6 +205,16 @@ async function fetchAllRows<T>(
   }
 
   return { rows: all, errorMsg: null }
+}
+
+function obtenerColorBarra(vista: VistaModo, index: number): string {
+  if (vista === "top5") {
+    return PALETA_TOP5[index % PALETA_TOP5.length]
+  }
+  if (vista === "bottom5") {
+    return PALETA_BOTTOM5[index % PALETA_BOTTOM5.length]
+  }
+  return PALETA_DETALLE[index % PALETA_DETALLE.length]
 }
 
 export function ChartBarLabelCustom() {
@@ -373,35 +415,40 @@ export function ChartBarLabelCustom() {
 
   const chartData = React.useMemo(() => {
     if (vista === "top5") {
-      return rankingDesc.slice(0, 5).map((p) => ({
+      return rankingDesc.slice(0, 5).map((p, idx) => ({
         key: p.potreroKey,
         etiqueta: p.potreroNombre,
         litros: p.litrosTotales,
+        color: obtenerColorBarra("top5", idx),
         detalle: `Prom: ${p.promedioPorOrdeno} L/ordeño · ${p.bovinosUnicos} bovinos`,
       }))
     }
     if (vista === "bottom5") {
-      return rankingAsc.slice(0, 5).map((p) => ({
+      return rankingAsc.slice(0, 5).map((p, idx) => ({
         key: p.potreroKey,
         etiqueta: p.potreroNombre,
         litros: p.litrosTotales,
+        color: obtenerColorBarra("bottom5", idx),
         detalle: `Prom: ${p.promedioPorOrdeno} L/ordeño · ${p.bovinosUnicos} bovinos`,
       }))
     }
-    return serieDetalle.map((s) => ({
+    return serieDetalle.map((s, idx) => ({
       key: s.periodo,
       etiqueta: s.periodo,
       litros: s.litros,
+      color: obtenerColorBarra("detalle", idx),
       detalle: `${s.ordenos} ordeños · ${s.bovinos} bovinos`,
     }))
   }, [vista, rankingDesc, rankingAsc, serieDetalle])
 
   return (
-    <Card>
+    <Card className="border-emerald-500/20 bg-gradient-to-b from-emerald-500/[0.03] to-transparent">
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>Producción de Leche por Potrero</CardTitle>
+            <CardTitle className="text-emerald-950 dark:text-emerald-100">
+              Producción de Leche por Potrero
+            </CardTitle>
             <CardDescription>
               {vista === "top5"
                 ? "Top 5 potreros con mayor producción de leche (clic en una barra para ver su historial)"
@@ -416,7 +463,11 @@ export function ChartBarLabelCustom() {
               type="button"
               size="sm"
               variant={vista === "top5" ? "default" : "outline"}
-              className="h-8 text-xs"
+              className={
+                vista === "top5"
+                  ? "h-8 bg-emerald-600 text-xs text-white hover:bg-emerald-700"
+                  : "h-8 border-emerald-500/30 text-xs hover:bg-emerald-500/10"
+              }
               onClick={() => setVista("top5")}
             >
               Top 5 más
@@ -425,7 +476,11 @@ export function ChartBarLabelCustom() {
               type="button"
               size="sm"
               variant={vista === "bottom5" ? "default" : "outline"}
-              className="h-8 text-xs"
+              className={
+                vista === "bottom5"
+                  ? "h-8 bg-amber-600 text-xs text-white hover:bg-amber-700"
+                  : "h-8 border-amber-500/30 text-xs hover:bg-amber-500/10"
+              }
               onClick={() => setVista("bottom5")}
             >
               Top 5 menos
@@ -434,7 +489,11 @@ export function ChartBarLabelCustom() {
               type="button"
               size="sm"
               variant={vista === "detalle" ? "default" : "outline"}
-              className="h-8 text-xs"
+              className={
+                vista === "detalle"
+                  ? "h-8 bg-blue-600 text-xs text-white hover:bg-blue-700"
+                  : "h-8 border-blue-500/30 text-xs hover:bg-blue-500/10"
+              }
               onClick={() => setVista("detalle")}
             >
               Por potrero
@@ -537,7 +596,11 @@ export function ChartBarLabelCustom() {
               data={chartData}
               margin={{ top: 24, right: 8, left: 8 }}
             >
-              <CartesianGrid vertical={false} />
+              <CartesianGrid
+                vertical={false}
+                strokeDasharray="3 3"
+                className="stroke-muted/60"
+              />
               <XAxis
                 dataKey="etiqueta"
                 tickLine={false}
@@ -546,23 +609,35 @@ export function ChartBarLabelCustom() {
               />
               <YAxis hide />
               <ChartTooltip
-                cursor={false}
+                cursor={{ fill: "rgba(16, 185, 129, 0.08)", radius: 8 }}
                 content={
                   <ChartTooltipContent
                     hideLabel
                     formatter={(value, _name, item) => {
                       const payload = item?.payload as
-                        | { litros: number; detalle: string }
+                        | { litros: number; detalle: string; color?: string }
                         | undefined
-                      return `${Number(value ?? 0).toLocaleString("es-CO")} L · ${payload?.detalle ?? ""}`
+                      return (
+                        <span className="flex items-center gap-2">
+                          <span
+                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: payload?.color ?? "#10b981",
+                            }}
+                          />
+                          <span>
+                            {Number(value ?? 0).toLocaleString("es-CO")} L ·{" "}
+                            {payload?.detalle ?? ""}
+                          </span>
+                        </span>
+                      )
                     }}
                   />
                 }
               />
               <Bar
                 dataKey="litros"
-                fill="var(--color-litros)"
-                radius={8}
+                radius={[8, 8, 2, 2]}
                 className={vista !== "detalle" ? "cursor-pointer" : undefined}
                 onClick={(data) => {
                   if (vista === "detalle") return
@@ -574,10 +649,17 @@ export function ChartBarLabelCustom() {
                   }
                 }}
               >
+                {chartData.map((entry, index) => (
+                  <Cell
+                    key={`${entry.key}-${index}`}
+                    fill={entry.color}
+                    className="transition-opacity duration-200 hover:opacity-85"
+                  />
+                ))}
                 <LabelList
                   position="top"
                   offset={12}
-                  className="fill-foreground tabular-nums"
+                  className="fill-foreground font-medium tabular-nums"
                   fontSize={12}
                   formatter={(val: unknown) => `${Number(val ?? 0)} L`}
                 />
@@ -589,7 +671,7 @@ export function ChartBarLabelCustom() {
 
       <CardFooter className="flex-col items-start gap-1 text-sm">
         {vista === "detalle" && potreroElegido ? (
-          <div className="flex items-center gap-2 font-medium">
+          <div className="flex items-center gap-2 font-medium text-blue-700 dark:text-blue-400">
             {potreroElegido.potreroNombre}:{" "}
             {potreroElegido.litrosTotales.toLocaleString("es-CO")} L totales (
             {potreroElegido.promedioPorOrdeno} L/ordeño ·{" "}
@@ -597,12 +679,17 @@ export function ChartBarLabelCustom() {
             <TrendingUp className="h-4 w-4" />
           </div>
         ) : rankingDesc[0] ? (
-          <div className="flex items-center gap-2 font-medium">
-            Mayor producción: {rankingDesc[0].potreroNombre} (
-            {rankingDesc[0].litrosTotales.toLocaleString("es-CO")} L) · Menor:{" "}
-            {rankingAsc[0]?.potreroNombre ?? "-"} (
-            {rankingAsc[0]?.litrosTotales.toLocaleString("es-CO") ?? 0} L)
-            <TrendingUp className="h-4 w-4" />
+          <div className="flex flex-wrap items-center gap-2 font-medium">
+            <span className="text-emerald-700 dark:text-emerald-400">
+              Mayor producción: {rankingDesc[0].potreroNombre} (
+              {rankingDesc[0].litrosTotales.toLocaleString("es-CO")} L)
+            </span>
+            <span className="text-muted-foreground">·</span>
+            <span className="text-amber-700 dark:text-amber-400">
+              Menor: {rankingAsc[0]?.potreroNombre ?? "-"} (
+              {rankingAsc[0]?.litrosTotales.toLocaleString("es-CO") ?? 0} L)
+            </span>
+            <TrendingUp className="h-4 w-4 text-emerald-600" />
           </div>
         ) : null}
       </CardFooter>

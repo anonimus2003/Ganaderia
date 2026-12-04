@@ -2,7 +2,14 @@
 
 import * as React from "react"
 import { TrendingDown, TrendingUp } from "lucide-react"
-import { Bar, BarChart, CartesianGrid, LabelList, XAxis } from "recharts"
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  LabelList,
+  XAxis,
+} from "recharts"
 import { createClient } from "@/lib/client"
 
 import {
@@ -42,12 +49,29 @@ interface PuntoPesajeIndividual {
   fechaTitulo: string
   pesoKg: number
   animalLabel: string
+  color: string
 }
+
+const PALETA_HATO = [
+  "#2563eb", // blue-600
+  "#3b82f6", // blue-500
+  "#0ea5e9", // sky-500
+  "#06b6d4", // cyan-500
+  "#6366f1", // indigo-500
+]
+
+const PALETA_ANIMAL = [
+  "#059669", // emerald-600
+  "#10b981", // emerald-500
+  "#14b8a6", // teal-500
+  "#06b6d4", // cyan-500
+  "#0ea5e9", // sky-500
+]
 
 const chartConfig = {
   pesoKg: {
     label: "Peso (kg)",
-    color: "var(--chart-1)",
+    color: "#2563eb",
   },
 } satisfies ChartConfig
 
@@ -126,6 +150,8 @@ export function ChartBarLabel({
 
   React.useEffect(() => {
     let activo = true
+    const esHato = !bovinoId || bovinoId === "ALL"
+    const paletaActiva = esHato ? PALETA_HATO : PALETA_ANIMAL
 
     async function cargarPesajes() {
       setCargando(true)
@@ -169,6 +195,7 @@ export function ChartBarLabel({
           fechaTitulo: formatoFechaCompleta(fechaStr),
           pesoKg: Number(peso.toFixed(1)),
           animalLabel,
+          color: paletaActiva[serie.length % paletaActiva.length],
         })
       }
 
@@ -235,7 +262,11 @@ export function ChartBarLabel({
                 top: mostrarEtiquetasEncima ? 24 : 8,
               }}
             >
-              <CartesianGrid vertical={false} />
+              <CartesianGrid
+                vertical={false}
+                strokeDasharray="3 3"
+                className="stroke-muted/60"
+              />
               <XAxis
                 dataKey="etiquetaEje"
                 tickLine={false}
@@ -244,7 +275,7 @@ export function ChartBarLabel({
                 interval={intervaloEjeX}
               />
               <ChartTooltip
-                cursor={false}
+                cursor={{ fill: "rgba(37, 99, 235, 0.08)", radius: 8 }}
                 content={
                   <ChartTooltipContent
                     hideLabel
@@ -254,23 +285,38 @@ export function ChartBarLabel({
                         | PuntoPesajeIndividual
                         | undefined
                       if (!punto) return `${peso.toLocaleString("es-CO")} kg`
-                      return esTodoElHato
+                      const textoDetalle = esTodoElHato
                         ? `${peso.toLocaleString("es-CO")} kg · ${punto.animalLabel} (${punto.fechaTitulo})`
                         : `${peso.toLocaleString("es-CO")} kg · ${punto.fechaTitulo}`
+                      return (
+                        <span className="flex items-center gap-2">
+                          <span
+                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: punto.color }}
+                          />
+                          <span>{textoDetalle}</span>
+                        </span>
+                      )
                     }}
                   />
                 }
               />
               <Bar
                 dataKey="pesoKg"
-                fill="var(--color-pesoKg)"
                 radius={datosPesajes.length > 60 ? 2 : 8}
               >
+                {datosPesajes.map((entry, index) => (
+                  <Cell
+                    key={`${entry.id}-${index}`}
+                    fill={entry.color}
+                    className="transition-opacity duration-200 hover:opacity-85"
+                  />
+                ))}
                 {mostrarEtiquetasEncima && (
                   <LabelList
                     position="top"
                     offset={12}
-                    className="fill-foreground tabular-nums"
+                    className="fill-foreground font-medium tabular-nums"
                     fontSize={12}
                     formatter={(val: unknown) => `${Number(val ?? 0)} kg`}
                   />
@@ -284,19 +330,27 @@ export function ChartBarLabel({
         <div className="flex gap-2 leading-none font-medium">
           {variacionUltimoPct !== null ? (
             <>
-              {subePeso
-                ? `Último pesaje +${variacionUltimoPct}% frente al registro anterior`
-                : `Último pesaje ${variacionUltimoPct}% frente al registro anterior`}
+              <span
+                className={
+                  subePeso
+                    ? "text-emerald-700 dark:text-emerald-400"
+                    : "text-amber-700 dark:text-amber-400"
+                }
+              >
+                {subePeso
+                  ? `Último pesaje +${variacionUltimoPct}% frente al registro anterior`
+                  : `Último pesaje ${variacionUltimoPct}% frente al registro anterior`}
+              </span>
               {subePeso ? (
-                <TrendingUp className="h-4 w-4" />
+                <TrendingUp className="h-4 w-4 text-emerald-600" />
               ) : (
-                <TrendingDown className="h-4 w-4" />
+                <TrendingDown className="h-4 w-4 text-amber-600" />
               )}
             </>
           ) : (
             <>
               Pesajes individuales registrados en public.pesajes
-              <TrendingUp className="h-4 w-4" />
+              <TrendingUp className="h-4 w-4 text-blue-600" />
             </>
           )}
         </div>
